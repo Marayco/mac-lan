@@ -23,6 +23,8 @@ dotnet run --project tests/Update.Tests -c Release -p:BuildInParallel=false
 if($LASTEXITCODE){throw 'Update workflow tests failed'}
 dotnet run --project tests/Transfer.Tests -c Release -p:BuildInParallel=false
 if($LASTEXITCODE){throw 'File transfer tests failed'}
+dotnet run --project tests/FileBrowser.Tests -c Release -p:BuildInParallel=false
+if($LASTEXITCODE){throw 'File browser service tests failed'}
 dotnet run --project tests/Presentation.Tests -c Release -p:BuildInParallel=false
 if($LASTEXITCODE){throw 'Presentation tests failed'}
 node tests/viewer.test.mjs

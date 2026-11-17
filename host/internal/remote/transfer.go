@@ -44,6 +44,9 @@ func joinRemote(root, rel string) string {
 // putFile sends one local file and returns where the other computer saved it.
 // With keep, a file that is replaced keeps the permissions it had.
 func putFile(l *link, j *Job, local, remote, name string, overwrite, keep bool) (string, error) {
+	if j.cancelled() {
+		return "", errors.New("cancelled")
+	}
 	file, err := os.Open(local)
 	if err != nil {
 		return "", errors.New("cannot read " + local + ": " + err.Error())
@@ -87,6 +90,10 @@ func putFile(l *link, j *Job, local, remote, name string, overwrite, keep bool) 
 			return "", errors.New("reading " + local + " failed: " + readErr.Error())
 		}
 	}
+	if j.cancelled() {
+		_ = l.send(msg{T: "abort", RID: rid})
+		return "", errors.New("cancelled")
+	}
 	last, err := l.call(msg{T: "end", RID: rid, Sha: hex.EncodeToString(sum.Sum(nil))}, 2*time.Minute)
 	if err != nil {
 		return "", err
@@ -100,11 +107,20 @@ func putFile(l *link, j *Job, local, remote, name string, overwrite, keep bool) 
 // getFile fetches one remote file into local, verified before it is published.
 // A limit above zero refuses a larger file before any of it is saved.
 func getFile(l *link, j *Job, remote, local string, overwrite bool, limit int64) error {
+	if j.cancelled() {
+		return errors.New("cancelled")
+	}
+	if err := validateTransferDestination(local); err != nil {
+		return err
+	}
 	if _, err := os.Lstat(local); err == nil && !overwrite {
 		return errors.New(local + " already exists. Nothing was changed; ask for it to be replaced if that is intended (needs approval).")
 	}
 	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
 		return errors.New("cannot create the destination folder: " + err.Error())
+	}
+	if err := validateTransferDestination(local); err != nil {
+		return err
 	}
 	file, err := os.CreateTemp(filepath.Dir(local), ".mac-lan-part-*")
 	if err != nil {
@@ -157,7 +173,10 @@ func getFile(l *link, j *Job, remote, local string, overwrite bool, limit int64)
 		}
 		_ = os.Chmod(temp, mode)
 	}
-	if err = os.Rename(temp, local); err != nil {
+	if j.cancelled() {
+		return errors.New("cancelled")
+	}
+	if err = publishTransfer(temp, local, overwrite); err != nil {
 		return errors.New("cannot save " + local + ": " + err.Error())
 	}
 	return nil
@@ -166,6 +185,9 @@ func getFile(l *link, j *Job, remote, local string, overwrite bool, limit int64)
 // push copies a local file or folder; it returns the remote path and whether
 // it was a folder.
 func push(l *link, j *Job, local, remote string, overwrite bool) (string, bool, int, error) {
+	if j.cancelled() {
+		return "", false, 0, errors.New("cancelled")
+	}
 	source, err := resolvePath(local, "")
 	if err != nil || local == "" || remote == "" {
 		return "", false, 0, errors.New("give both a local path and a path on the other computer")
@@ -191,6 +213,9 @@ func push(l *link, j *Job, local, remote string, overwrite bool) (string, bool, 
 	if err != nil {
 		return "", false, 0, err
 	}
+	if len(entries) == 0 {
+		return "", true, 0, errors.New("this folder has no regular files; empty folders and links are not copied")
+	}
 	var total int64
 	for _, e := range entries {
 		total += e.Size
@@ -199,6 +224,9 @@ func push(l *link, j *Job, local, remote string, overwrite bool) (string, bool, 
 	j.total = total
 	j.mu.Unlock()
 	for _, e := range entries {
+		if j.cancelled() {
+			return "", true, 0, errors.New("cancelled")
+		}
 		if _, err = putFile(l, j, filepath.Join(source, filepath.FromSlash(e.Rel)), joinRemote(remote, e.Rel), "", overwrite, false); err != nil {
 			return "", true, 0, fmt.Errorf("%s: %w", e.Rel, err)
 		}
@@ -207,6 +235,9 @@ func push(l *link, j *Job, local, remote string, overwrite bool) (string, bool, 
 }
 
 func pull(l *link, j *Job, remote, local string, overwrite bool) (string, int, error) {
+	if j.cancelled() {
+		return "", 0, errors.New("cancelled")
+	}
 	destination, err := resolvePath(local, "")
 	if err != nil || local == "" || remote == "" {
 		return "", 0, errors.New("give both a local path and a path on the other computer")
@@ -220,8 +251,8 @@ func pull(l *link, j *Job, remote, local string, overwrite bool) (string, int, e
 	}
 	if !listing.Dir {
 		if info, err := os.Stat(destination); err == nil && info.IsDir() {
-			name := baseName(listing.Name)
-			if name == "" || name == "." || name == ".." {
+			name := listing.Name
+			if !validTransferName(name, runtime.GOOS == "windows") {
 				return "", 0, errors.New("the other computer sent an invalid file name")
 			}
 			destination = filepath.Join(destination, name)
@@ -231,19 +262,30 @@ func pull(l *link, j *Job, remote, local string, overwrite bool) (string, int, e
 		j.mu.Unlock()
 		return destination, 1, getFile(l, j, listing.Path, destination, overwrite, 0)
 	}
+	if len(listing.Entries) == 0 {
+		return "", 0, errors.New("this folder has no regular files; empty folders and links are not copied")
+	}
 	var total int64
+	seen := make(map[string]bool)
 	for _, e := range listing.Entries {
 		// The other computer chooses these names; none may leave the destination.
-		clean := filepath.Clean(filepath.FromSlash(e.Rel))
-		if e.Rel == "" || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || strings.ContainsAny(e.Rel, ":\x00") || strings.Contains(e.Rel, `\`) {
+		key := e.Rel
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if !validTransferRelative(e.Rel, runtime.GOOS == "windows") || e.Size < 0 || seen[key] {
 			return "", 0, errors.New("the other computer sent an unsafe file name; nothing was saved")
 		}
+		seen[key] = true
 		total += e.Size
 	}
 	j.mu.Lock()
 	j.total = total
 	j.mu.Unlock()
 	for _, e := range listing.Entries {
+		if j.cancelled() {
+			return "", 0, errors.New("cancelled")
+		}
 		if err = getFile(l, j, joinRemote(listing.Path, e.Rel), filepath.Join(destination, filepath.FromSlash(e.Rel)), overwrite, 0); err != nil {
 			return "", 0, fmt.Errorf("%s: %w", e.Rel, err)
 		}

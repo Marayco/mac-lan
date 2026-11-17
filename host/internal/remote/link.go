@@ -50,6 +50,7 @@ type upload struct {
 	exec      bool
 	mode      os.FileMode // permissions to keep; zero chooses by exec
 	failed    string
+	overwrite bool
 }
 type download struct {
 	file *os.File
@@ -407,11 +408,15 @@ func (l *link) handlePut(m msg) {
 	}
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		name := m.Name
-		if name == "" || name != baseName(name) || name == "." || name == ".." || !validText(name, 255) {
+		if !validTransferName(name, runtime.GOOS == "windows") || !validText(name, 255) {
 			fail("", "the destination is a folder: "+path)
 			return
 		}
 		path = filepath.Join(path, name)
+	}
+	if err = validateTransferDestination(path); err != nil {
+		fail("", err.Error())
+		return
 	}
 	var keep os.FileMode
 	if info, err := os.Lstat(path); err == nil {
@@ -431,13 +436,17 @@ func (l *link) handlePut(m msg) {
 		fail("", "cannot create the destination folder: "+err.Error())
 		return
 	}
+	if err = validateTransferDestination(path); err != nil {
+		fail("", err.Error())
+		return
+	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".mac-lan-part-*")
 	if err != nil {
 		fail("", "cannot write to the destination folder: "+err.Error())
 		return
 	}
 	l.pmu.Lock()
-	l.uploads[m.RID] = &upload{file: file, temp: file.Name(), path: path, size: m.Size, hash: sha256.New(), exec: m.X, mode: keep}
+	l.uploads[m.RID] = &upload{file: file, temp: file.Name(), path: path, size: m.Size, hash: sha256.New(), exec: m.X, mode: keep, overwrite: m.Overwrite}
 	l.pmu.Unlock()
 	l.reply(m, msg{OK: true, Path: path})
 }
@@ -497,6 +506,7 @@ func (l *link) handleEnd(m msg) {
 	switch {
 	case u != nil:
 		closeErr := u.file.Close()
+		defer os.Remove(u.temp)
 		text := u.failed
 		if text == "" && closeErr != nil {
 			text = closeErr.Error()
@@ -515,7 +525,7 @@ func (l *link) handleEnd(m msg) {
 			if runtime.GOOS != "windows" {
 				_ = os.Chmod(u.temp, mode)
 			}
-			if err := os.Rename(u.temp, u.path); err != nil {
+			if err := publishTransfer(u.temp, u.path, u.overwrite); err != nil {
 				text = "cannot save the file: " + err.Error()
 			}
 		}

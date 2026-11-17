@@ -34,6 +34,7 @@ internal static class Program
         Check(!picker.IsEnabled&&changes==1,"Single-display fallback cannot issue a stale selection");
         picker.Update(new[]{main,left,main with{Id="above",Top=-1080}},"above");
         Check(picker.Items.Count==3&&picker.IsEnabled&&((DisplayChoice)picker.SelectedItem).Monitor.Id=="above"&&changes==1,"Hotplug and settings synchronization retain the selected display without callbacks");
+        BrowserLayoutChecks.Run();
         Console.WriteLine("Presentation checks passed; no windows shown, hooks, capture or input.");
         app.Shutdown();
     }

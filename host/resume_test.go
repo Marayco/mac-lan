@@ -21,7 +21,11 @@ func TestResumeTokenIsPeerBoundSingleUseAndExpires(t *testing.T) {
 	if s.redeemResume("192.168.1.21", token, now) {
 		t.Fatal("a token must not work from another address")
 	}
-	if s.redeemResume("192.168.1.20", token[:63]+"0", now) && token[63] != '0' {
+	wrong := token[:63] + "0"
+	if token[63] == '0' {
+		wrong = token[:63] + "1"
+	}
+	if s.redeemResume("192.168.1.20", wrong, now) {
 		t.Fatal("a wrong token must be rejected")
 	}
 	if !s.redeemResume("192.168.1.20", token, now) {

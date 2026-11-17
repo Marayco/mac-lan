@@ -39,7 +39,7 @@ internal sealed partial class MainWindow : Window
     Window? appWindow;
     string appLabel="";
     bool appSized;
-    FileTransferWindow? filesWindow;
+    FileBrowserWindow? filesWindow;
     // Runs commands on the Mac and accepts them from it; see RemoteAgent.
     readonly RemoteAgent remoteAgent=new();
     TerminalWindow? terminalWindow;
@@ -159,7 +159,7 @@ internal sealed partial class MainWindow : Window
             if(previous!=null&&ReferenceEquals(previous.BoundSession,session)){previous.Activate();return;}
             if(previous!=null){await previous.CancelAndWaitAsync();previous.Close();}
             if(closing||awaitingFileTransfer)return;
-            var current=new FileTransferWindow(session);if(IsVisible)current.Owner=this;filesWindow=current;current.Closed+=(_,_)=>{if(ReferenceEquals(filesWindow,current))filesWindow=null;};current.Show();current.Activate();
+            var current=new FileBrowserWindow(session,remoteAgent);if(IsVisible)current.Owner=this;filesWindow=current;current.Closed+=(_,_)=>{if(ReferenceEquals(filesWindow,current))filesWindow=null;};current.Show();current.Activate();
         }
         finally{openingFiles=false;}
     }
