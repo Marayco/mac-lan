@@ -9,6 +9,7 @@ namespace MacDow.Windows;
 /// <summary>What the remote-command link looks like right now.</summary>
 internal sealed record RemoteState(bool Connected,string PeerName,bool PeerAccepts,string PeerNote,bool Accept,bool Agents,bool Busy,IReadOnlyList<string> Trusted)
 {
+    public string? PeerFingerprint {get;init;}
     public static readonly RemoteState None=new(false,"your Mac",false,"",false,false,false,[]);
 }
 
@@ -109,7 +110,11 @@ internal sealed class RemoteAgent : IDisposable
         var trusted=new List<string>();
         if(message.TryGetProperty("trusted",out var folders)&&folders.ValueKind==JsonValueKind.Array)
             foreach(var folder in folders.EnumerateArray())if(folder.ValueKind==JsonValueKind.String&&folder.GetString() is {Length:>0} path)trusted.Add(path);
-        State=new(connected,name,accepts,note,Flag(message,"accept"),Flag(message,"agents"),Flag(message,"busy"),trusted);
+        string pin=Text(message,"peer_fingerprint");
+        State=new(connected,name,accepts,note,Flag(message,"accept"),Flag(message,"agents"),Flag(message,"busy"),trusted)
+        {
+            PeerFingerprint=connected&&pin.Length==64&&pin.All(Uri.IsHexDigit)?pin.ToLowerInvariant():null
+        };
         StateChanged?.Invoke();
     }
     /// <summary>Sends one request; throws IOException with the helper's explanation when refused.</summary>

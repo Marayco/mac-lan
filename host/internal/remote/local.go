@@ -107,7 +107,12 @@ func (s *Server) State() map[string]any {
 	if trusted == nil {
 		trusted = []string{}
 	}
-	return map[string]any{"devices": s.node.Devices(), "busy": s.node.Busy(), "accept": settings.Accept, "agents": settings.Agents, "trusted": trusted}
+	l := s.node.current()
+	state := map[string]any{"devices": s.node.devices(l), "busy": s.node.Busy(), "accept": settings.Accept, "agents": settings.Agents, "trusted": trusted}
+	if l != nil && l.peerFingerprint != "" {
+		state["peer_fingerprint"] = l.peerFingerprint
+	}
+	return state
 }
 
 // ServeUI serves mac-lan's own window over its private pipe until it closes.
@@ -528,7 +533,7 @@ func (s *Server) Link(address string, port int, fingerprint, token string) error
 				delay = 4 * time.Second
 			} else if err == nil {
 				stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-				s.node.Attach(conn)
+				s.node.attach(conn, false, hex.EncodeToString(pin))
 				stop()
 				delay = time.Second
 			} else if delay < 8*time.Second {

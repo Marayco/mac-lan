@@ -29,14 +29,16 @@ internal sealed class FileBrowserPane : Border
     readonly TextBlock summary=new(){Foreground=Glass.Muted,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(12,8,12,8)};
     readonly TextBlock empty=new(){Foreground=Glass.Muted,TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,MaxWidth=340,Margin=new Thickness(26),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,IsHitTestVisible=false};
     readonly List<Button> navigation=[];
-    readonly Button back,forward,up;
-    readonly WrapPanel places=new(){Margin=new Thickness(-3,0,-3,0)};
-    readonly Border sidebarFrame;
+    readonly Button back,forward,up,locations,favorite;
+    readonly BrowserFavorites favorites;
+    readonly ContextMenu locationsMenu=new(){Placement=PlacementMode.Bottom,MinWidth=204,MaxWidth=380,MaxHeight=Math.Min(520,SystemParameters.WorkArea.Height*.7)};
+    IReadOnlyList<string> favoritePaths=[];
+    string? favoritesScope;
+    bool removingFavorite;
     readonly List<string> history=[];
     int historyIndex=-1;
     int? requestedHistoryIndex;
     readonly GridViewColumn nameColumn,sizeColumn,modifiedColumn;
-    readonly Dictionary<Button,string> shortcuts=[];
     IReadOnlyList<BrowserEntry> entries=[];
     bool available,busy,loading,more,hasListing;
     string unavailableMessage="",error="";
@@ -49,9 +51,11 @@ internal sealed class FileBrowserPane : Border
     public IReadOnlyList<BrowserEntry> SelectedEntries => available&&!loading&&hasListing
         ? files.SelectedItems.Cast<FileRow>().Select(row=>row.Entry).ToArray() : [];
 
-    public FileBrowserPane(bool mac)
+    public FileBrowserPane(bool mac,BrowserFavorites? favorites=null)
     {
         this.mac=mac;available=!mac;
+        this.favorites=favorites??new BrowserFavorites();
+        favoritesScope=mac?null:"pc";
         Background=Glass.Solid;BorderBrush=Glass.Line;BorderThickness=new Thickness(1);CornerRadius=new CornerRadius(5);MinWidth=300;
         AutomationProperties.SetName(this,mac?"Mac file browser":"This PC file browser");
         var layout=new Grid();
@@ -59,31 +63,31 @@ internal sealed class FileBrowserPane : Border
         layout.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
         var header=new StackPanel{Margin=new Thickness(10,10,10,9)};
-        var titleRow=new DockPanel{Margin=new Thickness(0,0,0,8)};
-        var origin=new TextBlock{Text=mac?"Remote":"Local",FontSize=12,Foreground=Glass.Muted,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
-        DockPanel.SetDock(origin,Dock.Right);titleRow.Children.Add(origin);
-        titleRow.Children.Add(new TextBlock{Text=mac?"Mac":"This PC",FontSize=16,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});header.Children.Add(titleRow);
-        var sidebar=new StackPanel{Margin=new Thickness(7,10,7,7)};
-        sidebar.Children.Add(new TextBlock{Text="Quick access",Foreground=Glass.Muted,FontSize=12,Margin=new Thickness(8,0,0,8)});
-        foreach(var (label,path) in Places(mac))
+        var titleRow=new Grid{Margin=new Thickness(0,0,0,8)};
+        titleRow.ColumnDefinitions.Add(new(){MinWidth=60});
+        titleRow.ColumnDefinitions.Add(new(){MinWidth=100,MaxWidth=180});
+        titleRow.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        titleRow.Children.Add(new TextBlock{Text=mac?"Mac":"This PC",FontSize=16,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+        var filterField=new Grid{Margin=new Thickness(0,0,6,0)};
+        var hint=new TextBlock{Text="Filter names",Foreground=Glass.Muted,FontSize=13,Margin=new Thickness(9,0,0,0),
+            VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,IsHitTestVisible=false};
+        filter.Padding=new Thickness(8,5,8,5);
+        AutomationProperties.SetName(filter,mac?"Filter Mac file names":"Filter PC file names");
+        filter.ToolTip="Filter names in this folder (Ctrl+F)";
+        filter.TextChanged+=(_,_)=>
         {
-            string chosen=path;
-            var button=Button(label,()=>Request(chosen));button.Padding=new Thickness(10,5,10,5);button.MinHeight=32;button.Margin=new Thickness(3,0,3,5);button.FontSize=13;
-            button.ToolTip=path;shortcuts.Add(button,path);places.Children.Add(button);
-            var side=PlaceButton(label,path);sidebar.Children.Add(side);
-        }
-        if(!mac)
-        {
-            sidebar.Children.Add(new TextBlock{Text="This PC",Foreground=Glass.Muted,FontSize=12,Margin=new Thickness(8,16,0,8)});
-            try
-            {
-                // Reading drive names does not inspect media or query network-volume metadata.
-                foreach(var drive in DriveInfo.GetDrives())sidebar.Children.Add(PlaceButton(drive.Name,drive.Name));
-            }
-            catch(IOException){}
-            catch(UnauthorizedAccessException){}
-        }
-        var pathRow=new Grid{Margin=new Thickness(0,0,0,8)};
+            hint.Visibility=filter.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+            ApplyFilter();
+        };
+        filterField.Children.Add(filter);filterField.Children.Add(hint);
+        Grid.SetColumn(filterField,1);titleRow.Children.Add(filterField);
+        locations=Button("Locations ▾",()=>locationsMenu.IsOpen=true);
+        locations.ToolTip=mac?"Favorites and folders":"Favorites, folders and drives";AutomationProperties.SetName(locations,"Locations");
+        locations.ContextMenu=locationsMenu;locationsMenu.PlacementTarget=locations;
+        locationsMenu.Opened+=(_,_)=>ReloadFavorites();
+        locationsMenu.Closed+=(_,_)=>{if(removingFavorite)BuildLocationsMenu();};
+        Grid.SetColumn(locations,2);titleRow.Children.Add(locations);header.Children.Add(titleRow);
+        var pathRow=new Grid();
         for(int column=0;column<3;column++)pathRow.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         pathRow.ColumnDefinitions.Add(new());pathRow.ColumnDefinitions.Add(new(){Width=GridLength.Auto});pathRow.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         back=Button("←",()=>Travel(-1));forward=Button("→",()=>Travel(1));up=Button("↑",Up);
@@ -91,15 +95,15 @@ internal sealed class FileBrowserPane : Border
         {
             button.Margin=new Thickness(0,0,4,0);button.Padding=new Thickness(8,5,8,5);button.MinWidth=30;button.MinHeight=32;button.ToolTip=label;AutomationProperties.SetName(button,label);Grid.SetColumn(button,column);pathRow.Children.Add(button);
         }
-        AutomationProperties.SetName(address,mac?"Mac folder path":"PC folder path");address.ToolTip="Type a folder path and press Enter";
+        AutomationProperties.SetName(address,mac?"Mac folder path":"PC folder path");address.ToolTip="Folder path (Ctrl+L). Press Enter to open.";
         address.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;Request(address.Text);}};Grid.SetColumn(address,3);pathRow.Children.Add(address);
-        var go=Button("Go",()=>Request(address.Text));go.Margin=new Thickness(4,0,0,0);go.Padding=new Thickness(8,5,8,5);go.MinHeight=32;Grid.SetColumn(go,4);pathRow.Children.Add(go);
+        favorite=Button("☆",()=>SetFavorite(CurrentPath,!IsFavorite(CurrentPath)));
+        ToolTipService.SetShowOnDisabled(favorite,true);
+        favorite.FontFamily=new FontFamily("Segoe UI Symbol");favorite.FontSize=18;
+        favorite.Margin=new Thickness(4,0,0,0);favorite.Padding=new Thickness(6,0,6,0);favorite.MinWidth=32;Grid.SetColumn(favorite,4);pathRow.Children.Add(favorite);
         var refresh=Button("↻",()=>Request(CurrentPath.Length>0?CurrentPath:mac?"~":Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));refresh.Margin=new Thickness(4,0,0,0);refresh.Padding=new Thickness(8,5,8,5);refresh.MinHeight=32;refresh.ToolTip="Refresh this folder";AutomationProperties.SetName(refresh,"Refresh");Grid.SetColumn(refresh,5);pathRow.Children.Add(refresh);
         header.Children.Add(pathRow);
-        var searchRow=new DockPanel();
-        var searchLabel=new TextBlock{Text="Filter names",Foreground=Glass.Muted,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,9,0),FontSize=12};
-        DockPanel.SetDock(searchLabel,Dock.Left);searchRow.Children.Add(searchLabel);
-        AutomationProperties.SetName(filter,mac?"Filter Mac file names":"Filter PC file names");filter.ToolTip="Filter names already listed in this folder; subfolders are not searched";filter.TextChanged+=(_,_)=>ApplyFilter();searchRow.Children.Add(filter);header.Children.Add(searchRow);header.Children.Add(places);layout.Children.Add(header);
+        layout.Children.Add(header);
 
         var view=new GridView{AllowsColumnReorder=false};
         view.ColumnHeaderContainerStyle=HeaderStyle();
@@ -124,14 +128,10 @@ internal sealed class FileBrowserPane : Border
         {
             if(e.Key==Key.Enter&&files.SelectedItems.Count==1&&files.SelectedItem is FileRow {Entry.Folder:true} row){e.Handled=true;Request(row.Entry.Path);}
             else if(e.Key==Key.Back&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;Up();}
-            else if(e.Key==Key.F5){e.Handled=true;Request(CurrentPath);}
         };
         files.SizeChanged+=(_,_)=>SizeColumns();
         var listing=new Grid();listing.Children.Add(files);listing.Children.Add(empty);
-        var browser=new Grid();browser.ColumnDefinitions.Add(new(){Width=GridLength.Auto});browser.ColumnDefinitions.Add(new());
-        sidebarFrame=new Border{Width=148,BorderBrush=Glass.Line,BorderThickness=new Thickness(0,0,1,0),Background=Glass.Fill,Child=new ScrollViewer{Content=sidebar,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
-        AutomationProperties.SetName(sidebarFrame,mac?"Mac locations":"PC locations");browser.Children.Add(sidebarFrame);Grid.SetColumn(listing,1);browser.Children.Add(listing);
-        var listFrame=new Border{BorderBrush=Glass.Line,BorderThickness=new Thickness(0,1,0,1),Child=browser};Grid.SetRow(listFrame,1);layout.Children.Add(listFrame);
+        var listFrame=new Border{BorderBrush=Glass.Line,BorderThickness=new Thickness(0,1,0,1),Child=listing};Grid.SetRow(listFrame,1);layout.Children.Add(listFrame);
         Grid.SetRow(summary,2);layout.Children.Add(summary);Child=layout;
         if(mac)
         {
@@ -144,8 +144,14 @@ internal sealed class FileBrowserPane : Border
             Key key=e.Key==Key.System?e.SystemKey:e.Key;
             if(Keyboard.Modifiers==ModifierKeys.Alt&&key is Key.Left or Key.Right or Key.Up)
             {e.Handled=true;if(key==Key.Up)Up();else Travel(key==Key.Left?-1:1);}
+            else if(CanAct&&Keyboard.Modifiers==ModifierKeys.Control&&key is Key.L or Key.F)
+            {
+                var field=key==Key.L?address:filter;
+                field.Focus();field.SelectAll();e.Handled=true;
+            }
+            else if(CanAct&&key==Key.F5){e.Handled=true;Request(CurrentPath);}
         };
-        SizeChanged+=(_,_)=>ArrangeLocations();ArrangeLocations();RefreshState();
+        ReloadFavorites();RefreshState();
     }
 
     bool CanAct=>available&&!busy&&!loading;
@@ -154,24 +160,104 @@ internal sealed class FileBrowserPane : Border
         var button=new Button{Content=label,MinHeight=32,Padding=new Thickness(10,5,10,5)};
         button.Click+=(_,_)=>{if(CanAct)action();};navigation.Add(button);return button;
     }
-    Button PlaceButton(string label,string path)
+    public void SetFavoritesScope(string? scope)
     {
-        var button=Button(label,()=>Request(path));button.HorizontalAlignment=HorizontalAlignment.Stretch;button.HorizontalContentAlignment=HorizontalAlignment.Left;
-        button.FontSize=13;button.Padding=new Thickness(10,6,8,6);button.Margin=new Thickness(0,1,0,1);button.ToolTip=path;
-        var frame=new FrameworkElementFactory(typeof(Border));frame.Name="Place";frame.SetValue(Border.CornerRadiusProperty,new CornerRadius(3));
-        frame.SetBinding(Border.BackgroundProperty,new Binding("Background"){RelativeSource=RelativeSource.TemplatedParent});frame.SetBinding(Border.BorderBrushProperty,new Binding("BorderBrush"){RelativeSource=RelativeSource.TemplatedParent});frame.SetValue(Border.BorderThicknessProperty,new Thickness(1));
-        var content=new FrameworkElementFactory(typeof(ContentPresenter));content.SetBinding(ContentPresenter.ContentProperty,new Binding("Content"){RelativeSource=RelativeSource.TemplatedParent});content.SetBinding(FrameworkElement.MarginProperty,new Binding("Padding"){RelativeSource=RelativeSource.TemplatedParent});content.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);content.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);frame.AppendChild(content);
-        var template=new ControlTemplate(typeof(Button)){VisualTree=frame};
-        var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(Border.BackgroundProperty,Glass.Fill,"Place"));template.Triggers.Add(hover);
-        var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(Border.BorderBrushProperty,Glass.Accent,"Place"));template.Triggers.Add(focus);
-        var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,.4,"Place"));template.Triggers.Add(disabled);
-        button.Template=template;shortcuts.Add(button,path);return button;
+        if(favoritesScope==scope)return;
+        locationsMenu.IsOpen=false;
+        favoritesScope=scope;
+        if(mac)ResetLocation();
+        ReloadFavorites();
     }
-    void ArrangeLocations()
+    public void ResetLocation()
     {
-        bool wide=ActualWidth>=500;
-        sidebarFrame.Visibility=wide?Visibility.Visible:Visibility.Collapsed;places.Visibility=wide?Visibility.Collapsed:Visibility.Visible;
-        places.Margin=wide?new Thickness(0):new Thickness(-3,8,-3,-5);
+        locationsMenu.IsOpen=false;
+        history.Clear();historyIndex=-1;requestedHistoryIndex=null;
+        CurrentPath="";address.Clear();entries=[];more=false;hasListing=false;loading=false;error="";
+        if(filter.Text.Length>0)filter.Clear();else ApplyFilter();
+        RefreshState();
+    }
+    bool IsFavorite(string path)=>path.Length>0&&favoritesScope!=null&&favoritePaths.Any(saved=>BrowserFavorites.SamePath(favoritesScope,saved,path));
+    void ReloadFavorites()
+    {
+        favoritePaths=favoritesScope==null?[]:favorites.Get(favoritesScope);
+        BuildLocationsMenu();
+        UpdateFavoriteButton();
+    }
+    void SetFavorite(string path,bool save)
+    {
+        if(!CanAct||favoritesScope==null||path.Length==0)return;
+        try
+        {
+            favorites.Set(favoritesScope,path,save);
+            error="";ReloadFavorites();UpdateFeedback();
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException)
+        {ShowError("Couldn't save favorites. "+e.Message);}
+    }
+    void UpdateFavoriteButton()
+    {
+        bool saved=IsFavorite(CurrentPath);
+        favorite.IsEnabled=CanAct&&hasListing&&favoritesScope!=null;
+        favorite.Content=saved?"★":"☆";
+        favorite.Foreground=saved?Glass.Ink:Glass.Muted;
+        string action=saved?"Remove current folder from favorites":"Add current folder to favorites";
+        favorite.ToolTip=mac&&hasListing&&favoritesScope==null?"Connect directly to this Mac once to enable favorites on its standby link.":action;
+        AutomationProperties.SetName(favorite,action);
+        AutomationProperties.SetItemStatus(favorite,saved?"Favorite":"");
+    }
+    void BuildLocationsMenu(bool remove=false)
+    {
+        removingFavorite=remove;
+        locationsMenu.Items.Clear();
+        void Section(string label)
+        {
+            if(locationsMenu.Items.Count>0)locationsMenu.Items.Add(new Separator());
+            locationsMenu.Items.Add(new MenuItem{Header=label,IsEnabled=false,FontSize=12});
+        }
+        void Destination(string label,string path)
+        {
+            var text=new TextBlock{Text=label,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
+            var item=new MenuItem{Header=text,ToolTip=path};
+            AutomationProperties.SetName(item,remove?$"Remove {path} from favorites":$"Open {path}");
+            item.Click+=(_,_)=>{if(remove)SetFavorite(path,false);else Request(path);};
+            locationsMenu.Items.Add(item);
+        }
+        if(favoritePaths.Count>0)
+        {
+            Section(remove?"Remove a favorite":"Favorites");
+            // Show the full path for duplicate folder names so both remain recognizable.
+            string Leaf(string path)
+            {
+                int end=path.TrimEnd(mac?'/':'\\').Length;
+                if(end==0||(!mac&&Path.GetPathRoot(path)==path))return path;
+                return path[(path.LastIndexOf(mac?'/':'\\',end-1)+1)..end];
+            }
+            var labels=favoritePaths.ToLookup(Leaf,mac?StringComparer.Ordinal:StringComparer.OrdinalIgnoreCase);
+            foreach(string path in favoritePaths)
+            {
+                string leaf=Leaf(path);
+                Destination(labels[leaf].Count()>1?path:leaf,path);
+            }
+            if(remove)return;
+            var manage=new MenuItem{Header="Remove a favorite…",StaysOpenOnClick=true};
+            manage.Click+=(_,_)=>
+            {
+                BuildLocationsMenu(true);
+                if(locationsMenu.IsOpen)locationsMenu.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            };
+            locationsMenu.Items.Add(manage);
+        }
+        Section("Locations");
+        foreach(var (label,path) in Places(mac))Destination(label,path);
+        if(mac)return;
+        try
+        {
+            var drives=DriveInfo.GetDrives();
+            if(drives.Length>0)Section("Drives");
+            foreach(var drive in drives)Destination(drive.Name,drive.Name);
+        }
+        catch(IOException){}
+        catch(UnauthorizedAccessException){}
     }
     static IEnumerable<(string Label,string Path)> Places(bool mac)
     {
@@ -184,7 +270,7 @@ internal sealed class FileBrowserPane : Border
     {
         if(!CanAct||string.IsNullOrWhiteSpace(path))return;
         requestedHistoryIndex=historyTarget;
-        Navigate?.Invoke(path.Trim());
+        Navigate?.Invoke(path);
     }
     void Travel(int step)
     {
@@ -210,9 +296,12 @@ internal sealed class FileBrowserPane : Border
             history.Add(listing.Path);historyIndex=history.Count-1;
             if(history.Count>100){history.RemoveAt(0);historyIndex--;}
         }
+        bool sameFolder=hasListing&&SameFolder(CurrentPath,listing.Path);
         requestedHistoryIndex=null;
         CurrentPath=listing.Path;address.Text=CurrentPath;entries=listing.Entries;more=listing.More;hasListing=true;loading=false;error="";
-        filter.Clear();ApplyFilter();RefreshState();
+        if(!sameFolder&&filter.Text.Length>0)filter.Clear();else ApplyFilter();
+        if(!sameFolder&&files.Items.Count>0)files.ScrollIntoView(files.Items[0]);
+        RefreshState();
     }
     public void SetBusy(bool value){busy=value;RefreshState();}
     public void SetLoading(bool value){loading=value;if(value)error="";RefreshState();SelectionChanged?.Invoke();}
@@ -236,14 +325,11 @@ internal sealed class FileBrowserPane : Border
         back.IsEnabled=CanAct&&hasListing&&historyIndex>0;forward.IsEnabled=CanAct&&hasListing&&historyIndex>=0&&historyIndex<history.Count-1;
         up.IsEnabled=CanAct&&hasListing;
         address.IsEnabled=filter.IsEnabled=CanAct;files.IsEnabled=CanAct&&hasListing;
-        foreach(var (button,path) in shortcuts)
-        {
-            bool selected=string.Equals(path.TrimEnd('/','\\'),CurrentPath.TrimEnd('/','\\'),mac?StringComparison.Ordinal:StringComparison.OrdinalIgnoreCase);
-            button.Background=selected?Glass.Note:Brushes.Transparent;button.BorderBrush=selected?Glass.Accent:Brushes.Transparent;
-        }
+        if(!CanAct)locationsMenu.IsOpen=false;
+        UpdateFavoriteButton();
         UpdateFeedback();
     }
-    bool SameFolder(string first,string second)=>string.Equals(first.TrimEnd('/','\\'),second.TrimEnd('/','\\'),mac?StringComparison.Ordinal:StringComparison.OrdinalIgnoreCase);
+    bool SameFolder(string first,string second)=>BrowserFavorites.SamePath(mac?"mac":"pc",first,second);
     void ApplyFilter()
     {
         string query=filter.Text.Trim();
@@ -266,11 +352,13 @@ internal sealed class FileBrowserPane : Border
         bool emptyVisible=!available||loading&&!hasListing||!hasListing||count==0;
         empty.Visibility=emptyVisible?Visibility.Visible:Visibility.Collapsed;
         empty.Text=!available?text:loading?"Loading folder…":error.Length>0?error:!hasListing?"Choose a folder to browse.":filter.Text.Trim().Length>0?"No matching names in this folder.":"This folder is empty.";
+        summary.Visibility=emptyVisible&&(!available||!hasListing||loading||error.Length>0||(!more&&filter.Text.Trim().Length==0))
+            ?Visibility.Collapsed:Visibility.Visible;
     }
     void SizeColumns()
     {
         double width=Math.Max(0,files.ActualWidth-32);
-        double modified=width<430?118:148,size=width<430?70:88;
+        double modified=width<360?0:width<490?118:148,size=width<430?70:88;
         modifiedColumn.Width=modified;sizeColumn.Width=size;nameColumn.Width=Math.Max(80,width-modified-size);
     }
     static string FormatBytes(long bytes)=>bytes>=1L<<30?$"{bytes/(double)(1L<<30):0.0} GB":bytes>=1L<<20?$"{bytes/(double)(1L<<20):0.0} MB":bytes>=1L<<10?$"{bytes/(double)(1L<<10):0.0} KB":$"{bytes:N0} B";

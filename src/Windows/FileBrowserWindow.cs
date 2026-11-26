@@ -15,10 +15,10 @@ internal sealed class FileBrowserWindow : Window
     readonly FileBrowserService files;
     readonly FileBrowserPane local=new(false),mac=new(true);
     readonly TextBlock connection=new(){Foreground=Glass.Muted,TextWrapping=TextWrapping.Wrap};
-    readonly TextBlock message=new(){Foreground=Glass.Muted,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,0)};
-    readonly TextBlock macDestination=new(){Foreground=Glass.Muted,FontSize=12,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,8,0,24)};
-    readonly TextBlock pcDestination=new(){Foreground=Glass.Muted,FontSize=12,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,8,0,0)};
-    readonly ProgressBar progress=new(){Height=5,Minimum=0,Maximum=100,Visibility=Visibility.Collapsed};
+    readonly TextBlock message=new(){Foreground=Glass.Muted,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+    readonly ProgressBar progress=new(){Height=4,Minimum=0,Maximum=100,Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
+    readonly Grid feedback=new(){Visibility=Visibility.Collapsed,Margin=new Thickness(0,10,0,0)};
+    string? macScope;
     readonly Button toMac,toPC,cancel,simpleButton;
     readonly CancellationTokenSource lifetime=new();
     CancellationTokenSource? localNavigation,macNavigation,operation;
@@ -38,48 +38,63 @@ internal sealed class FileBrowserWindow : Window
         Width=Math.Min(1440,work.Width);Height=Math.Min(900,work.Height);
         MinWidth=Math.Min(1000,work.Width);MinHeight=Math.Min(640,work.Height);
         WindowStartupLocation=WindowStartupLocation.CenterScreen;Glass.Apply(this);WindowState=WindowState.Maximized;
-        var layout=new Grid{Margin=new Thickness(24)};
-        layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        var layout=new Grid{Margin=new Thickness(16)};
         layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
         layout.RowDefinitions.Add(new());
         layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
 
-        var heading=new DockPanel{Margin=new Thickness(0,0,0,14)};
-        simpleButton=Button("Simple transfer…",ShowSimple);simpleButton.ToolTip="The original sender and Mac-menu receiver. Works without Remote Commands.";
-        simpleButton.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(simpleButton,Dock.Right);heading.Children.Add(simpleButton);
-        var title=new StackPanel();title.Children.Add(new TextBlock{Text="Files",FontSize=22,FontWeight=FontWeights.SemiBold});
-        title.Children.Add(new TextBlock{Text="This PC  ↔  Mac",Foreground=Glass.Muted,FontSize=12,Margin=new Thickness(0,3,16,0)});
-        heading.Children.Add(title);layout.Children.Add(heading);
+        var heading=new DockPanel{Margin=new Thickness(0,0,0,12)};
+        simpleButton=Button("Simple transfer…",ShowSimple);
+        simpleButton.ToolTip="Send or receive files without Remote Commands";
+        DockPanel.SetDock(simpleButton,Dock.Right);
+        heading.Children.Add(simpleButton);
+        var title=new TextBlock{Text="Files",FontSize=22,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
+        DockPanel.SetDock(title,Dock.Left);
+        heading.Children.Add(title);
+        connection.Margin=new Thickness(16,0,12,0);
+        connection.VerticalAlignment=VerticalAlignment.Center;
+        heading.Children.Add(connection);
+        layout.Children.Add(heading);
 
-        var linkCard=new Border{BorderBrush=Glass.Line,BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(0,0,0,10),Margin=new Thickness(0,0,0,12),Child=connection};
-        Grid.SetRow(linkCard,1);layout.Children.Add(linkCard);
-
-        var panes=new Grid();panes.ColumnDefinitions.Add(new(){MinWidth=330});panes.ColumnDefinitions.Add(new(){Width=new GridLength(156)});panes.ColumnDefinitions.Add(new(){MinWidth=330});
-        panes.Children.Add(local);Grid.SetColumn(mac,2);panes.Children.Add(mac);
-        var splitter=new GridSplitter{Width=6,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Stretch,
-            ResizeDirection=GridResizeDirection.Columns,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=Glass.Line,ShowsPreview=true,ToolTip="Drag to resize the PC and Mac panes"};
-        Grid.SetColumn(splitter,1);panes.Children.Add(splitter);
-        var copyControls=new StackPanel{Width=136,VerticalAlignment=VerticalAlignment.Center,Background=Glass.Solid};
-        copyControls.Children.Add(new TextBlock{Text="Copy selected",Foreground=Glass.Muted,FontSize=12,Margin=new Thickness(0,0,0,12),HorizontalAlignment=HorizontalAlignment.Center});
-        toMac=Button("Copy to Mac →",async()=>await Copy(true,local.SelectedEntries,mac.CurrentPath));toMac.Style=(Style)FindResource("PrimaryButton");
+        var panes=new Grid();
+        panes.ColumnDefinitions.Add(new(){MinWidth=300});
+        panes.ColumnDefinitions.Add(new(){Width=new GridLength(12)});
+        panes.ColumnDefinitions.Add(new(){MinWidth=300});
+        panes.RowDefinitions.Add(new());
+        panes.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        panes.Children.Add(local);
+        Grid.SetColumn(mac,2);
+        panes.Children.Add(mac);
+        var splitter=new GridSplitter{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,
+            ResizeDirection=GridResizeDirection.Columns,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=Brushes.Transparent,ShowsPreview=true,ToolTip="Resize panes"};
+        Grid.SetColumn(splitter,1);
+        panes.Children.Add(splitter);
+        toMac=Button("Copy to Mac →",async()=>await Copy(true,local.SelectedEntries,mac.CurrentPath));
         toPC=Button("← Copy to PC",async()=>await Copy(false,mac.SelectedEntries,local.CurrentPath));
-        copyControls.Children.Add(toMac);copyControls.Children.Add(macDestination);copyControls.Children.Add(toPC);copyControls.Children.Add(pcDestination);
-        Grid.SetColumn(copyControls,1);panes.Children.Add(copyControls);Grid.SetRow(panes,2);layout.Children.Add(panes);
-        // Work areas are measured in DIPs: 1280 pixels at 150% scaling is only
-        // 853 DIPs wide. Keep both sides usable when maximized on that display.
-        layout.SizeChanged+=(_,e)=>
+        foreach(var button in new[]{toMac,toPC})
         {
-            bool compact=e.NewSize.Width<900;
-            panes.ColumnDefinitions[0].MinWidth=panes.ColumnDefinitions[2].MinWidth=compact?280:330;
-            panes.ColumnDefinitions[1].Width=new GridLength(compact?124:156);
-            local.MinWidth=mac.MinWidth=compact?280:300;copyControls.Width=compact?116:136;
-        };
+            button.HorizontalAlignment=HorizontalAlignment.Left;
+            button.Margin=new Thickness(0,8,0,0);
+            Grid.SetRow(button,1);
+            panes.Children.Add(button);
+        }
+        Grid.SetColumn(toPC,2);
+        Grid.SetRow(panes,1);
+        layout.Children.Add(panes);
 
-        var footer=new Grid{Margin=new Thickness(0,16,0,0)};footer.ColumnDefinitions.Add(new());footer.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
-        var feedback=new StackPanel();feedback.Children.Add(progress);feedback.Children.Add(message);
-        feedback.Children.Add(new TextBlock{Text="Originals stay put. Folder copies include regular files; empty folders and links are skipped.",Foreground=Glass.Muted,FontSize=12,Margin=new Thickness(0,7,12,0)});
-        footer.Children.Add(feedback);cancel=Button("Close",async()=>{if(IsBusy)await CancelAndWaitAsync();else Close();});cancel.Margin=new Thickness(18,0,0,0);cancel.VerticalAlignment=VerticalAlignment.Center;
-        Grid.SetColumn(cancel,1);footer.Children.Add(cancel);Grid.SetRow(footer,3);layout.Children.Add(footer);Content=layout;
+        feedback.ColumnDefinitions.Add(new());
+        feedback.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        var status=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+        status.Children.Add(message);
+        status.Children.Add(progress);
+        feedback.Children.Add(status);
+        cancel=Button("Cancel",async()=>await CancelAndWaitAsync());
+        cancel.Margin=new Thickness(12,0,0,0);
+        Grid.SetColumn(cancel,1);
+        feedback.Children.Add(cancel);
+        Grid.SetRow(feedback,2);
+        layout.Children.Add(feedback);
+        Content=layout;
 
         local.Navigate+=path=>_=Navigate(false,path);mac.Navigate+=path=>_=Navigate(true,path);
         local.SelectionChanged+=Refresh;mac.SelectionChanged+=Refresh;mac.FilesDropped+=paths=>_=DropFiles(paths);
@@ -95,7 +110,6 @@ internal sealed class FileBrowserWindow : Window
             closed=true;agent.StateChanged-=RemoteStateChanged;if(session!=null)session.Ended-=SessionEnded;
             lifetime.Cancel();localNavigation?.Cancel();macNavigation?.Cancel();operation?.Cancel();simple?.Close();lifetime.Dispose();
         };
-        message.Text="Select files or folders, then copy to the folder open on the other side.";
         RefreshState();
     }
     static Button Button(string text,Action action)
@@ -105,10 +119,11 @@ internal sealed class FileBrowserWindow : Window
         if(closed)return;
         toMac.IsEnabled=!IsBusy&&Ready&&local.SelectedEntries.Count>0&&mac.HasListing;
         toPC.IsEnabled=!IsBusy&&Ready&&mac.SelectedEntries.Count>0&&local.HasListing;
-        simpleButton.IsEnabled=!IsBusy;cancel.Content=IsBusy?"Cancel":"Close";
-        macDestination.Text=mac.CurrentPath.Length>0?"Into Mac:\n"+mac.CurrentPath:"Open a Mac folder";
-        pcDestination.Text=local.CurrentPath.Length>0?"Into PC:\n"+local.CurrentPath:"Open a PC folder";
-        macDestination.ToolTip=mac.CurrentPath;pcDestination.ToolTip=local.CurrentPath;
+        simpleButton.IsEnabled=!IsBusy;
+        feedback.Visibility=IsBusy||message.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
+        cancel.Visibility=IsBusy?Visibility.Visible:Visibility.Collapsed;
+        toMac.ToolTip=mac.HasListing?$"Copy selected items into {mac.CurrentPath}":"Open a destination folder on the Mac";
+        toPC.ToolTip=local.HasListing?$"Copy selected items into {local.CurrentPath}":"Open a destination folder on this PC";
     }
     void RemoteStateChanged()=>Dispatcher.BeginInvoke(()=>{if(!closed)RefreshState();});
     void SessionEnded(string reason)=>Dispatcher.BeginInvoke(()=>
@@ -117,17 +132,36 @@ internal sealed class FileBrowserWindow : Window
     });
     void RefreshState()
     {
-        bool ready=Ready;
-        connection.Text=sessionExpired?"Your Mac disconnected. Reconnect, then open Files again."
-            :!agent.Available?"The file browser needs mac-lan's remote helper. Simple transfer is still available with a paired Mac."
-            :!agent.State.Connected?"Connect to your Mac to browse its folders. You can browse this PC now."
-            :!agent.State.PeerAccepts?"On the Mac, open mac-lan → Remote Commands… and enable ‘Let the paired PC run commands on this Mac’ to browse its files. Or use Simple transfer."
-            :$"Connected to {agent.State.PeerName}. Copies go into the folder open on the other side; existing files are not replaced.";
-        connection.Foreground=ready?Glass.Muted:Glass.Warn;
-        mac.SetAvailable(ready,ready?"":"Mac browsing is unavailable. See the connection message above.");
-        if(!ready){macNavigation?.Cancel();operation?.Cancel();}
-        bool shouldLoad=ready&&!wasReady&&loaded;wasReady=ready;
-        if(shouldLoad)_=Navigate(true,mac.CurrentPath.Length>0?mac.CurrentPath:"~");
+        var state=agent.State;
+        bool ready=!sessionExpired&&state.Connected&&state.PeerAccepts;
+        string? scope=ready&&state.PeerFingerprint is string pin?"mac:"+pin:null;
+        bool peerChanged=ready&&scope!=macScope;
+        if(peerChanged)
+        {
+            macNavigation?.Cancel();
+            operation?.Cancel();
+            macScope=scope;
+            mac.SetFavoritesScope(scope);
+        }
+        connection.Text=ready?$"Connected to {state.PeerName}":"";
+        string unavailable=sessionExpired?"Your Mac disconnected. Reconnect, then open Files again."
+            :!agent.Available?"Mac browsing needs the remote helper. Use Simple transfer to send files to a paired Mac."
+            :!state.Connected?"Connect to your Mac to browse its folders."
+            :"On the Mac, open mac-lan → Remote Commands… and enable ‘Let the paired PC run commands on this Mac’, or use Simple transfer.";
+        mac.SetAvailable(ready,ready?"":unavailable);
+        if(!ready)
+        {
+            macNavigation?.Cancel();
+            operation?.Cancel();
+            wasReady=false;
+        }
+        else if(loaded&&(!wasReady||peerChanged)&&!IsBusy)
+        {
+            if(scope==null&&!wasReady)mac.ResetLocation();
+            wasReady=true;
+            _=Navigate(true,mac.CurrentPath.Length>0?mac.CurrentPath:"~");
+        }
+        else if(peerChanged)wasReady=false;
         Refresh();
     }
     async Task Navigate(bool remote,string path)
@@ -161,7 +195,7 @@ internal sealed class FileBrowserWindow : Window
         settled=new(TaskCreationOptions.RunContinuationsAsynchronously);busy=true;
         // Stop navigation so its late response cannot change the destination on screen.
         localNavigation?.Cancel();macNavigation?.Cancel();local.SetBusy(true);mac.SetBusy(true);Refresh();
-        progress.Value=0;progress.Visibility=Visibility.Visible;progress.IsIndeterminate=true;
+        message.Text="Preparing copy…";progress.Value=0;progress.Visibility=Visibility.Visible;progress.IsIndeterminate=true;
         try
         {
             int count=await files.CopyAsync(toMac,entries,destination,new Progress<BrowserCopyProgress>(p=>
@@ -169,21 +203,26 @@ internal sealed class FileBrowserWindow : Window
                 if(closed||!ReferenceEquals(operation,cancellation))return;
                 progress.IsIndeterminate=p.BytesTotal<=0;
                 progress.Value=p.BytesTotal>0?Math.Clamp(100d*p.BytesDone/p.BytesTotal,0,100):0;
-                message.Text=$"Copying {p.Completed+1} of {p.Total}: {p.Name}\n{Size(p.BytesDone)} of {Size(p.BytesTotal)}";
+                message.Text=$"{p.Name} · {p.Completed} of {p.Total} complete";
+                if(p.BytesTotal>0)message.Text+=$"  ({Size(p.BytesDone)} of {Size(p.BytesTotal)})";
             }),cancellation.Token);
             progress.IsIndeterminate=false;progress.Value=100;
-            message.Text=$"Copied {count} item{(count==1?"":"s")} to {(toMac?"Mac":"PC")}: {destination}. Originals stay put.";
+            message.Text=$"Copied {count} item{(count==1?"":"s")} to {(toMac?"Mac":"PC")} · {destination}";
         }
-        catch(OperationCanceledException){message.Text="Copy stopped. Completed files stay saved; originals stay on the source computer. Refresh the destination before retrying.";}
+        catch(OperationCanceledException){message.Text="Copy stopped. Completed files are in the destination folder.";}
         catch(Exception e)when(e is IOException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException)
-        {message.Text=e.Message+"\nAny earlier verified copies stay saved. Originals stay on the source computer.";}
+        {message.Text=e.Message;}
         finally
         {
-            busy=false;operation=null;progress.IsIndeterminate=false;
+            busy=false;operation=null;progress.IsIndeterminate=false;progress.Visibility=Visibility.Collapsed;
             if(!closed){local.SetBusy(false);mac.SetBusy(false);Refresh();}
             settled.TrySetResult();
         }
-        if(!closed&&!closingAfterCancel)await Navigate(toMac,toMac?mac.CurrentPath:local.CurrentPath);
+        if(!closed&&!closingAfterCancel)
+        {
+            if(toMac?mac.HasListing:local.HasListing)await Navigate(toMac,toMac?mac.CurrentPath:local.CurrentPath);
+            RefreshState();
+        }
     }
     async Task DropFiles(string[] paths)
     {
@@ -218,6 +257,7 @@ internal sealed class FileBrowserWindow : Window
             preparingDrop=false;if(ReferenceEquals(operation,cancellation))operation=null;
             if(!closed){local.SetBusy(false);mac.SetBusy(false);Refresh();}
             preparation.TrySetResult();
+            if(!closed&&!closingAfterCancel)RefreshState();
         }
     }
     void ShowSimple()

@@ -299,12 +299,15 @@ func (n *Node) hello() msg {
 
 // Devices lists this computer and the paired one.
 func (n *Node) Devices() []Device {
+	return n.devices(n.current())
+}
+
+func (n *Node) devices(l *link) []Device {
 	settings := n.settings.get()
 	home, _ := os.UserHomeDir()
 	local := Device{ID: platformID(runtime.GOOS), Name: n.name, Platform: runtime.GOOS, Version: n.version, ThisDevice: true, Connected: true, CommandsEnabled: settings.Accept, DefaultShell: defaultShellName(),
 		OS: systemName(), Arch: runtime.GOARCH, User: userName(), Home: home,
 		Note: "The computer this tool runs on. Tools act on the other device."}
-	l := n.current()
 	if l == nil {
 		return []Device{local, {ID: "remote", Name: "Paired computer", Connected: false, Note: "Not connected. Open mac-lan on both computers and connect them; the link returns by itself after a drop."}}
 	}
@@ -728,9 +731,9 @@ func (n *Node) reattach(l *link) {
 
 // Attach runs the link on an established, already authenticated WebSocket until
 // it closes. A newer connection replaces an older one.
-func (n *Node) Attach(c *websocket.Conn) { n.attach(c, false) }
+func (n *Node) Attach(c *websocket.Conn) { n.attach(c, false, "") }
 
-func (n *Node) attach(c *websocket.Conn, standby bool) {
+func (n *Node) attach(c *websocket.Conn, standby bool, peerFingerprint string) {
 	if old := n.current(); old != nil {
 		// Finish the old connection completely first, so commands that were
 		// attached to it are picked up again by the new one.
@@ -739,6 +742,7 @@ func (n *Node) attach(c *websocket.Conn, standby bool) {
 	}
 	l := newLink(n, c)
 	l.standby = standby
+	l.peerFingerprint = peerFingerprint
 	n.mu.Lock()
 	n.link = l
 	n.mu.Unlock()

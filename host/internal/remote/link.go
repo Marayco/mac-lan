@@ -33,7 +33,9 @@ type link struct {
 	peer      msg
 	known     bool
 	standby   bool // connected through the Mac's standby service
-	learnOnce sync.Once
+	// The paired Mac's normal certificate pin, even when using its standby route.
+	peerFingerprint string
+	learnOnce       sync.Once
 
 	closed    chan struct{}
 	closeOnce sync.Once

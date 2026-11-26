@@ -1,8 +1,12 @@
 package remote
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +32,20 @@ func TestStandbyLinkTakesOverAndYields(t *testing.T) {
 		}
 		app.Accept(w, r)
 	}))
-	serviceWeb := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { service.ServeStandby(w, r, serviceToken) }))
+	serviceWeb := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { service.ServeStandby(w, r, serviceToken) }))
+	// httptest normally shares one certificate across servers. Give the
+	// standby service a distinct pin, just as it has on a real Mac.
+	template := *appWeb.Certificate()
+	template.SerialNumber = big.NewInt(7)
+	standbyCert := appWeb.TLS.Certificates[0]
+	der, err := x509.CreateCertificate(rand.Reader, &template, &template, template.PublicKey, standbyCert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	standbyCert.Certificate = [][]byte{der}
+	standbyCert.Leaf = nil
+	serviceWeb.TLS = &tls.Config{Certificates: []tls.Certificate{standbyCert}}
+	serviceWeb.StartTLS()
 	t.Cleanup(func() {
 		server.Close(pcDir)
 		origin.Close()
@@ -98,14 +115,20 @@ func TestStandbyLinkTakesOverAndYields(t *testing.T) {
 		t.Fatal(err)
 	}
 	until("the normal link", 10*time.Second, onNormal)
+	if server.State()["peer_fingerprint"] != pin(appWeb) {
+		t.Fatal("the UI must identify the connected Mac by its pinned certificate")
+	}
 	until("the standby details", 10*time.Second, func() bool { _, ok := readRoute(pcDir); return ok })
-	if route, _ := readRoute(pcDir); route.Port != servicePort || route.Token != serviceToken || len(route.Addresses) != 1 || route.Addresses[0] != host {
-		t.Fatalf("remembered route: %+v", route)
+	if route, _ := readRoute(pcDir); route.Port != servicePort || route.Token != serviceToken || len(route.Addresses) != 1 || route.Addresses[0] != host || route.PairedFingerprint != pin(appWeb) {
+		t.Fatal("the remembered standby route must belong to the paired Mac")
 	}
 	// mac-lan on the Mac goes away: the standby link takes over by itself.
 	server.Unlink()
 	app.Drop()
 	until("the standby link", 15*time.Second, onStandby)
+	if server.State()["peer_fingerprint"] != pin(appWeb) {
+		t.Fatal("the standby connection must retain the identity of the paired Mac")
+	}
 	note := ""
 	for _, device := range origin.Devices() {
 		if !device.ThisDevice {

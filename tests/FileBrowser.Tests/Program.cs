@@ -10,6 +10,24 @@ BrowserEntry Entry(string name,string path,bool folder=false)=>new(name,path,fol
 var root=Path.Combine(Path.GetTempPath(),"maclan-browser-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 try
 {
+    string favoritesPath=Path.Combine(root,"settings","favorites.json");
+    var favorites=new BrowserFavorites(favoritesPath);
+    Check(favorites.Get("pc").Count==0&&!File.Exists(favoritesPath),"First use leaves settings untouched until a favorite is added");
+    favorites.Set("pc",@"C:\Projects\café",true);
+    favorites.Set("mac-a","/Users/sam/Cuts",true);
+    favorites.Set("mac-a","/Users/sam/cuts",true);
+    var reopened=new BrowserFavorites(favoritesPath);
+    Check(reopened.Get("pc").SequenceEqual([@"C:\Projects\café"])&&reopened.Get("mac-a").SequenceEqual(["/Users/sam/Cuts","/Users/sam/cuts"])&&reopened.Get("mac-b").Count==0,"Reopening restores separate, ordered favorites for this PC and each Mac");
+    reopened.Set("pc","c:/projects/CAFÉ/",false);
+    reopened.Set("mac-a","/Users/sam/cuts/",false);
+    favorites.Set("mac-a","/Users/sam/cuts/",false);
+    Check(favorites.Get("pc").Count==0&&favorites.Get("mac-a").SequenceEqual(["/Users/sam/Cuts"]),"Removing a favorite respects each platform's path comparison");
+    await Task.WhenAll(Enumerable.Range(0,8).Select(i=>Task.Run(()=>new BrowserFavorites(favoritesPath).Set("mac-b","/Volumes/"+i,true))));
+    Check(reopened.Get("mac-b").Count==8&&reopened.Get("mac-a").Count==1,"Concurrent saves preserve other folders and scopes");
+    File.WriteAllText(favoritesPath,"{damaged");
+    var damaged=await Fails(()=>Task.Run(()=>favorites.Set("pc",@"C:\Work",true)));
+    Check(favorites.Get("pc").Count==0&&damaged is IOException&&File.ReadAllText(favoritesPath)=="{damaged","Damaged favorites allow browsing and report save failure without overwriting the file");
+
     Check(FileBrowserService.ParentMac("/Users/sam/Downloads/")=="/Users/sam"&&FileBrowserService.ParentMac("/")=="/"&&FileBrowserService.ParentMac("~/Downloads")=="~","Mac parent navigation preserves absolute and home roots");
     Check(FileBrowserService.JoinMac("/","café file.txt")=="/café file.txt"&&FileBrowserService.JoinMac("~/Downloads/","x")=="~/Downloads/x","Mac joins preserve Unicode and root separators");
     foreach(string unsafeName in new[]{"..","a/b","a\\b","x\0y",""})Check(await Fails(()=>Task.FromResult(FileBrowserService.JoinMac("~",unsafeName))) is IOException,"Mac basename rejects "+JsonSerializer.Serialize(unsafeName));

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,23 +13,32 @@ internal static class BrowserLayoutChecks
         using var agent=new RemoteAgent();
         var window=new FileBrowserWindow(null,agent);
         Check(window.WindowState==WindowState.Maximized,"Files opens maximized for both computers");
-        Check(window.Width<=1440&&window.Height<=900&&window.MinWidth>=Math.Min(1000,SystemParameters.WorkArea.Width),"Restored browser uses a large monitor-bounded size");
+        Check(window.Width<=Math.Min(1440,SystemParameters.WorkArea.Width)&&window.Height<=Math.Min(900,SystemParameters.WorkArea.Height),"Restored browser fits the work area");
         var content=(FrameworkElement)window.Content;
-        foreach(var size in new[]{new Size(800,560),new Size(1000,600),new Size(1400,840),new Size(1880,1000)})
+        foreach(var size in new[]{new Size(704,480),new Size(800,560),new Size(1000,600),new Size(1400,840),new Size(1880,1000)})
         {
             content.Measure(size);content.Arrange(new Rect(size));content.UpdateLayout();
             var panes=Descendants(content).OfType<FileBrowserPane>().ToArray();
             double minPaneWidth=size.Width<1000?280:330;
             Check(panes.Length==2&&panes.All(p=>p.ActualWidth>=minPaneWidth&&p.ActualHeight>=250),$"Two spacious panes fit {size.Width} x {size.Height}");
+            var paneBounds=panes.Select(p=>Bounds(p,content)).OrderBy(b=>b.Left).ToArray();
+            double gap=paneBounds[1].Left-paneBounds[0].Right;
+            Check(gap>=0&&gap<=24,"Only a narrow divider separates the file lists");
             foreach(var browser in panes)
             {
-                var bounds=browser.TransformToAncestor(content).TransformBounds(new Rect(browser.RenderSize));
+                var bounds=Bounds(browser,content);
                 Check(bounds.Left>=0&&bounds.Right<=size.Width+1,"Both panes remain inside the browser at high display scaling");
+                var listView=Descendants(browser).OfType<ListView>().Single();
+                Check(listView.ActualWidth>=browser.ActualWidth-32,"The file list uses the full pane width");
+                var locations=FindButton(browser,"Locations");
+                Check(locations.Visibility==Visibility.Visible&&locations.ActualWidth>0,"Locations stays visible at this pane width");
             }
-            foreach(var button in Descendants(content).OfType<Button>().Where(b=>b.Content is string s&&(s.Contains("Copy to")||s=="Cancel")))
+            var copyButtons=Descendants(content).OfType<Button>().Where(b=>b.Content is string s&&s.Contains("Copy to")).ToArray();
+            Check(copyButtons.Length==2,"Both copy directions have a dedicated button");
+            foreach(var button in copyButtons)
             {
-                var bounds=button.TransformToAncestor(content).TransformBounds(new Rect(button.RenderSize));
-                Check(bounds.Left>=0&&bounds.Right<=size.Width+1&&bounds.Bottom<=size.Height+1,"Copy and cancel controls stay inside the browser");
+                var bounds=Bounds(button,content);
+                Check(bounds.Left>=0&&bounds.Right<=size.Width+1&&bounds.Top>=paneBounds[0].Bottom-1&&bounds.Bottom<=size.Height+1,"Copy controls fit below the panes");
             }
         }
         if(Environment.GetEnvironmentVariable("MACLAN_BROWSER_LAYOUT_OUTPUT") is {Length:>0} imagePath)
@@ -83,9 +93,70 @@ internal static class BrowserLayoutChecks
         Check(requested=="/Users/test/Downloads","Forward returns to the folder left behind");
         historyPane.ShowListing(new BrowserListing("/Users/test/Downloads",Array.Empty<BrowserEntry>()));
         Check(back.IsEnabled&&!forward.IsEnabled,"Forward commits only after a successful listing");
+        CheckFavoriteNavigation();
         Check(!agent.Available,"Layout checks do not start a helper or network connection");
         window.Close();
     }
+    static void CheckFavoriteNavigation()
+    {
+        string directory=Directory.CreateTempSubdirectory("mac-lan-places-").FullName;
+        string file=Path.Combine(directory,"favorites.json");
+        try
+        {
+            var pane=new FileBrowserPane(true,new BrowserFavorites(file));
+            pane.SetAvailable(true);
+            pane.SetFavoritesScope("mac-a");
+            const string folder="/Users/test/Projects";
+            var listing=new BrowserListing(folder,[
+                new BrowserEntry("cover.png",folder+"/cover.png",false,40,null),
+                new BrowserEntry("draft.txt",folder+"/draft.txt",false,60,null)
+            ]);
+            pane.ShowListing(listing);
+            pane.Measure(new Size(390,500));pane.Arrange(new Rect(0,0,390,500));pane.UpdateLayout();
+            var locations=FindButton(pane,"Locations");
+            var star=FindButton(pane,"Add current folder to favorites");
+            string requested="";
+            pane.Navigate+=path=>requested=path;
+            Click(star);
+            Check(AutomationProperties.GetName(star)=="Remove current folder from favorites"&&new BrowserFavorites(file).Get("mac-a").SequenceEqual([folder]),"Starring a folder saves its full path and updates the button");
+            Click(star);
+            Check(new BrowserFavorites(file).Get("mac-a").Count==0,"Unstarring the open folder removes its shortcut");
+            Click(star);
+            var filter=Descendants(pane).OfType<TextBox>().Single(t=>AutomationProperties.GetName(t)=="Filter Mac file names");
+            var files=Descendants(pane).OfType<ListView>().Single();
+            filter.Text="draft";
+            files.SelectedIndex=0;
+            pane.SetLoading(true);pane.ShowListing(listing);
+            Check(filter.Text=="draft"&&files.Items.Count==1&&pane.SelectedEntries.Single().Name=="draft.txt","Refreshing keeps the filter and selection in the same folder");
+
+            pane.ShowListing(new BrowserListing("/Users/test",[]));
+            Check(filter.Text.Length==0,"Opening a different folder clears the old filter");
+            MenuItem ItemNamed(string name)=>locations.ContextMenu.Items.OfType<MenuItem>().Single(i=>AutomationProperties.GetName(i)==name);
+            ItemNamed("Open "+folder).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(requested==folder,"A saved location requests the original folder path");
+            pane.ShowError("Folder no longer exists");
+            Check(pane.CurrentPath=="/Users/test","An unavailable favorite leaves the current folder open");
+            var manage=locations.ContextMenu.Items.OfType<MenuItem>().Single(i=>i.Header is string name&&name.StartsWith("Remove a favorite",StringComparison.Ordinal));
+            manage.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            ItemNamed("Remove "+folder+" from favorites").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(new BrowserFavorites(file).Get("mac-a").Count==0&&pane.CurrentPath=="/Users/test","An unavailable favorite can be removed without opening it");
+            Click(star);
+            pane.SetFavoritesScope("mac-b");
+            Check(!pane.HasListing&&!star.IsEnabled&&!locations.ContextMenu.Items.OfType<MenuItem>().Any(i=>AutomationProperties.GetName(i)=="Open /Users/test"),"Switching Macs clears the previous listing and its favorite shortcuts");
+            pane.ShowListing(listing);
+            pane.SetBusy(true);
+            Check(!locations.IsEnabled&&!star.IsEnabled,"Transfers disable folder navigation and favorite edits");
+        }
+        finally
+        {
+            Directory.Delete(directory,true);
+        }
+    }
+    static Rect Bounds(FrameworkElement element,FrameworkElement ancestor)=>
+        element.TransformToAncestor(ancestor).TransformBounds(new Rect(element.RenderSize));
+    static Button FindButton(DependencyObject root,string name)=>
+        Descendants(root).OfType<Button>().Single(b=>AutomationProperties.GetName(b)==name);
+    static void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)

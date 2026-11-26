@@ -69,11 +69,12 @@ func WriteStandbyOffer(dir string, offer StandbyOffer) error {
 
 // standbyRoute is what the PC remembers about the Mac's standby service.
 type standbyRoute struct {
-	Addresses   []string `json:"addresses"`
-	Name        string   `json:"name"`
-	Port        int      `json:"port"`
-	Fingerprint string   `json:"fingerprint"`
-	Token       string   `json:"token"`
+	PairedFingerprint string   `json:"paired_fingerprint,omitempty"`
+	Addresses         []string `json:"addresses"`
+	Name              string   `json:"name"`
+	Port              int      `json:"port"`
+	Fingerprint       string   `json:"fingerprint"`
+	Token             string   `json:"token"`
 }
 
 func routePath(dir string) string { return filepath.Join(dir, "remote-standby.json") }
@@ -139,7 +140,7 @@ func (l *link) learnStandby() {
 		}
 		return
 	}
-	route := standbyRoute{Name: reply.Name, Port: reply.Width, Fingerprint: reply.Sha, Token: reply.D}
+	route := standbyRoute{Name: reply.Name, Port: reply.Width, Fingerprint: reply.Sha, Token: reply.D, PairedFingerprint: l.peerFingerprint}
 	if !validOffer(StandbyOffer{Port: route.Port, Token: route.Token, Fingerprint: route.Fingerprint}) || !validText(route.Name, 255) {
 		return
 	}
@@ -230,7 +231,7 @@ func (s *Server) standbyLoop(ctx context.Context, dir string) {
 				break
 			}
 			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-			s.node.attach(conn, true)
+			s.node.attach(conn, true, route.PairedFingerprint)
 			stop()
 			break
 		}
