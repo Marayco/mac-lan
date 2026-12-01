@@ -31,6 +31,8 @@ node tests/viewer.test.mjs
 if($LASTEXITCODE){throw 'Viewer tests failed'}
 node tests/viewer-races.test.mjs
 if($LASTEXITCODE){throw 'Viewer race tests failed'}
+node tests/viewer-audio.test.mjs
+if($LASTEXITCODE){throw 'Viewer sound tests failed'}
 node tests/viewer-dom.test.mjs
 if($LASTEXITCODE){throw 'Viewer DOM tests failed'}
 node tests/viewer-codec.test.mjs

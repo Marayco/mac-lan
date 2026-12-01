@@ -26,14 +26,31 @@ function setCursor(m){
     if(cursorUrl)URL.revokeObjectURL(cursorUrl);cursorUrl=url;
   }catch{}
 }
-// Mac audio: 16-bit stereo PCM at 48 kHz, scheduled back to back about 50 ms ahead.
-// If playback drifts outside 20-250 ms of lead, it restarts at 50 ms instead of piling up.
-let audioContext=null,audioAt=0;
-function playAudio(pcm){
+// Mac audio: 16-bit stereo PCM at 48 kHz. Each packet goes straight to a jitter buffer on the
+// audio thread (viewer-audio.mjs), which keeps the sound close to the picture and brings it
+// back there after a stall. audioMode: 0 while that worklet loads, 1 playing through it,
+// 2 when it cannot load and packets are scheduled back to back from this thread instead.
+let audioContext=null,audioNode=null,audioMode=0,audioStats=null,audioCaptureMs=0,audioAt=0;
+function startAudio(){
+  const context=audioContext=new AudioContext({sampleRate:48000,latencyHint:'interactive'});
+  const loading=context.audioWorklet?.addModule('viewer-audio.mjs');
+  if(!loading){audioMode=2;return;}
+  loading.then(()=>{
+    const node=new AudioWorkletNode(context,'mac-lan-audio',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]});
+    node.port.onmessage=e=>{audioStats=e.data;};node.connect(context.destination);audioNode=node;audioMode=1;
+  }).catch(()=>{audioMode=2;});
+}
+// age: microseconds between the Mac capturing the packet's first sample and sending it.
+function playAudio(pcm,age){
   if(typeof pcm!=='string'||pcm.length===0||pcm.length>262144)return;
   try{
-    audioContext??=new AudioContext({sampleRate:48000,latencyHint:'interactive'});
+    if(!audioContext)startAudio();
+    if(audioContext.state==='suspended')audioContext.resume?.().catch(()=>{});
+    if(Number.isFinite(age)&&age>=0&&age<2000000)audioCaptureMs=age/1000;
+    // Audio that arrives while the worklet loads is let go: queued, it would start the sound late.
+    if(audioMode===0)return;
     const bytes=base64Bytes(pcm);
+    if(audioMode===1){audioNode.port.postMessage(bytes.buffer,[bytes.buffer]);return;}
     const samples=new Int16Array(bytes.buffer,0,bytes.byteLength>>1);const frames=samples.length>>1;if(frames===0)return;
     const buffer=audioContext.createBuffer(2,frames,48000);const left=buffer.getChannelData(0),right=buffer.getChannelData(1);
     for(let i=0;i<frames;i++){left[i]=samples[2*i]/32768;right[i]=samples[2*i+1]/32768;}
@@ -129,7 +146,7 @@ chrome.webview.addEventListener('message',async e=>{
   if(m.type==='armed'){if(!epochFor(m))return;const next=m.active===true;if(next&&!armed&&document.activeElement!==canvas)canvas.focus();armed=next;if(!next)heldPointerButtons=0;controlRequested=false;document.body.classList.toggle('armed',armed);show(armed?'CONTROLLING MAC � escape Ctrl+Alt+Shift+Backspace':'VIEW ONLY � control released');return;}
   if(m.type==='clear'){if(!epochFor(m,true))return;activationPointer=null;controlRequested=false;armed=false;heldPointerButtons=0;document.body.classList.toggle('armed',false);reset();config=null;show('VIEW ONLY - stream paused or disconnected');if(m.epoch!==undefined)post({type:'clearAck',epoch:streamEpoch});return;}
   if(m.type==='cursor'){setCursor(m);return;}
-  if(m.type==='audio'){playAudio(m.pcm);return;}
+  if(m.type==='audio'){playAudio(m.pcm,m.age);return;}
   if(m.type==='video'){
     if(!epochFor(m,true))return;
     // Older desktop hosts advertise fill; always preserve the received picture's proportions.
@@ -153,7 +170,17 @@ chrome.webview.addEventListener('message',async e=>{
   }catch(err){if(generation===renderGeneration&&epoch===streamEpoch)recover('Video error: '+err.message);}
   finally{post(batch?{type:'frameAck',epoch:m.epoch,batch:m.batch}:{type:'frameAck'});}
 });
-setInterval(()=>{let secs=(performance.now()-started)/1000;post({type:'stats',fps:drawn/Math.max(secs,.1),encodeMs:encode,decodeMs:lastDecode,queueFrames:encoded.length+pending.size,bufferedBytes,decoderQueue:decoder?.decodeQueueSize??0,recoveries,message:`${(drawn/Math.max(secs,.1)).toFixed(1)} fps � encode ${encode.toFixed(1)} ms � local decode/submit ${lastDecode.toFixed(1)} ms � ${config?'H.264 (hardware preferred)':'JPEG'}`});drawn=0;started=performance.now();},1000);
+// Sound delay that can be measured here: Mac capture, the jitter buffer and this PC's sound
+// output. The network adds its own share (about half the round trip shown beside it).
+function audioHealth(){
+  if(!audioContext)return {fields:{},text:''};
+  const outputMs=Math.round(((audioContext.baseLatency||0)+(audioContext.outputLatency||0))*10000)/10;
+  const fields={audioMode,audioCaptureMs,audioOutputMs:outputMs};
+  if(audioMode!==1||!audioStats)return {fields,text:''};
+  Object.assign(fields,{audioBufferMs:audioStats.bufferMs,audioTargetMs:audioStats.targetMs,audioGapMs:audioStats.gapMs,audioUnderruns:audioStats.underruns,audioDrops:audioStats.drops,audioDroppedMs:audioStats.droppedMs});
+  return {fields,text:audioStats.playing?` · sound ${Math.round(audioCaptureMs+audioStats.bufferMs+outputMs)} ms`:''};
+}
+setInterval(()=>{let secs=(performance.now()-started)/1000;const sound=audioHealth();post({type:'stats',fps:drawn/Math.max(secs,.1),encodeMs:encode,decodeMs:lastDecode,queueFrames:encoded.length+pending.size,bufferedBytes,decoderQueue:decoder?.decodeQueueSize??0,recoveries,...sound.fields,message:`${(drawn/Math.max(secs,.1)).toFixed(1)} fps · encode ${encode.toFixed(1)} ms · local decode/submit ${lastDecode.toFixed(1)} ms · ${config?'H.264 (hardware preferred)':'JPEG'}${sound.text}`});drawn=0;started=performance.now();},1000);
 function coords(e){const r=canvas.getBoundingClientRect();return mapPointer(e.clientX-r.left,e.clientY-r.top,r.width,r.height,canvas.width,canvas.height);}
 // A high-polling mouse reports up to 1000 moves a second. Only the newest absolute
 // position matters, so a burst collapses into one message per animation frame and any

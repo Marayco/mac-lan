@@ -538,7 +538,8 @@ final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
         do { try FileHandle.standardOutput.write(contentsOf:framed) } catch { shutdown("Viewer transport pipe closed") }
     }
     // Audio packets are kind 4 with their own sequence, so video gap detection never sees them:
-    // [4][sequence u32][0 u32][16-bit little-endian stereo PCM at 48 kHz].
+    // [4][sequence u32][age u32][16-bit little-endian stereo PCM at 48 kHz]. age is how old the
+    // first sample is as the packet leaves, in microseconds, so Windows can report the sound delay.
     var audioSequence: UInt32 = 0
     var audio = false
     func sendAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -568,10 +569,12 @@ final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
             }
         } catch { return }
+        let captured = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         outputLock.lock();defer { outputLock.unlock() }
         audioSequence &+= 1
-        var packet = Data([4]);var seq = audioSequence.bigEndian;var zero = UInt32(0)
-        withUnsafeBytes(of:&seq) { packet.append(contentsOf:$0) };withUnsafeBytes(of:&zero) { packet.append(contentsOf:$0) }
+        let held = captured.isValid ? CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), captured)) : 0
+        var packet = Data([4]);var seq = audioSequence.bigEndian;var age = UInt32(held.isFinite ? max(0,min(4_000_000_000,held*1_000_000)) : 0).bigEndian
+        withUnsafeBytes(of:&seq) { packet.append(contentsOf:$0) };withUnsafeBytes(of:&age) { packet.append(contentsOf:$0) }
         pcm.withUnsafeBytes { packet.append(contentsOf:$0) }
         writeFramed(packet)
     }

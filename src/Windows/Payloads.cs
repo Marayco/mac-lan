@@ -16,7 +16,7 @@ internal static class Payloads
     {
         string root=Root;
         var theme=new System.Windows.ResourceDictionary{Source=new Uri("/mac-lan;component/Theme.xaml",UriKind.Relative)};
-        return new {executable=Install, payloadRoot=root,themePresent=theme.Count>0, helperPresent=File.Exists(Helper),viewerPresent=new[]{"viewer.html","viewer.mjs","viewer-core.mjs"}.All(n=>File.Exists(Path.Combine(root,n))),uiStarted=false,hooksStarted=false,captureStarted=false};
+        return new {executable=Install, payloadRoot=root,themePresent=theme.Count>0, helperPresent=File.Exists(Helper),viewerPresent=new[]{"viewer.html","viewer.mjs","viewer-core.mjs","viewer-audio.mjs"}.All(n=>File.Exists(Path.Combine(root,n))),uiStarted=false,hooksStarted=false,captureStarted=false};
     }
     static string Extract()
     {

@@ -18,12 +18,12 @@ await fs.mkdir('.cache',{recursive:true});
 const root=path.resolve('src/Windows'),profile=await fs.mkdtemp(path.resolve('.cache/viewer-dom-'));
 const server=http.createServer(async(req,res)=>{
   const file=req.url==='/'?'viewer.html':req.url?.slice(1);
-  if(!['viewer.html','viewer.mjs','viewer-core.mjs'].includes(file)){res.writeHead(404);res.end();return;}
+  if(!['viewer.html','viewer.mjs','viewer-core.mjs','viewer-audio.mjs'].includes(file)){res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':'text/html');
   res.end(await fs.readFile(path.join(root,file)));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-const browser=spawn(executable,['--headless=new','--disable-gpu','--disable-extensions','--disable-background-mode','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--no-default-browser-check','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
+const browser=spawn(executable,['--headless=new','--disable-gpu','--disable-extensions','--disable-background-mode','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--no-default-browser-check','--autoplay-policy=no-user-gesture-required','--mute-audio','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
 let socket,closing=false,closeBrowser;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(read,description){for(let i=0;i<150;i++){const value=await read();if(value)return value;await delay(20);}throw new Error('Timed out: '+description);}
@@ -96,6 +96,15 @@ try{
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:350,y:240});
   assert.deepEqual(await evaluate('messages'),[],'a stale armed acknowledgement cannot reactivate the new stream');
   console.log('PASS real headless DOM epoch handshake, safe click activation, routed pointer input, stale armed rejection and blur release');
+  // Mac sound: the worklet must load under the page's own content security policy and play
+  // packets through its jitter buffer. The browser is muted and the packets are silence.
+  await evaluate('messages.length=0;window.sound=setInterval(()=>receive({type:"audio",age:20000,pcm:"A".repeat(5120)}),20)');
+  let sound;for(let i=0;i<400&&!sound;i++){sound=await evaluate('messages.findLast(m=>m.type==="stats"&&m.audioMode===1&&m.audioBufferMs>0)??null');if(!sound)await delay(20);}
+  await evaluate('clearInterval(window.sound)');
+  assert.ok(sound,'the audio worklet loads under the viewer page policy and reports playback');
+  assert.ok(sound.audioBufferMs<200&&sound.audioCaptureMs===20&&Number.isFinite(sound.audioOutputMs),'worklet statistics reach the viewer health report');
+  assert.match(sound.message,/ · sound \d+ ms$/,'the status line shows the measured sound delay');
+  console.log('PASS real audio worklet plays Mac sound packets under the viewer content security policy');
 }finally{
   closing=true;if(closeBrowser)void closeBrowser();
   for(let i=0;i<100&&browser.exitCode===null;i++)await delay(20);

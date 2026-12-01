@@ -54,6 +54,11 @@ try
         var fields=DiagnosticHostFields.Viewer(message.RootElement);
         Check(fields.Count==3&&fields["fps"]==59.5&&fields["queueFrames"]==5,"viewer health retains numeric frame rate and backlog without arbitrary payload fields");
     }
+    using(var message=JsonDocument.Parse("{\"fps\":60,\"audioMode\":1,\"audioCaptureMs\":21.5,\"audioBufferMs\":30.2,\"audioTargetMs\":14,\"audioOutputMs\":40,\"audioGapMs\":22,\"audioUnderruns\":1,\"audioDrops\":2,\"audioDroppedMs\":60,\"audioNote\":\"private contents\",\"message\":\"60 fps\"}"))
+    {
+        var fields=DiagnosticHostFields.Viewer(message.RootElement);
+        Check(fields.Count==10&&fields["audioBufferMs"]==30.2&&fields["audioCaptureMs"]==21.5&&fields["audioUnderruns"]==1,"viewer health retains the measured sound delay and nothing textual");
+    }
     {
         Check(WifiLink.Weak(50)&&WifiLink.Weak(1)&&WifiLink.Weak(0)&&!WifiLink.Weak(51)&&!WifiLink.Weak(100)&&!WifiLink.Weak(-1),"a Wi-Fi signal of half strength or less counts as weak; an unknown value does not");
         string first=WifiLink.Fingerprint(new byte[]{0x0c,0x7c,0x28,0xe7,0x97,0x08}),second=WifiLink.Fingerprint(new byte[]{0xe2,0x0d,0x13,0xc1,0x78,0x4f});

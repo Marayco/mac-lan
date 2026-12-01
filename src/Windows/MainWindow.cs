@@ -798,7 +798,8 @@ internal sealed class RemoteView : WebView2
     }
     static bool MessageEpoch(JsonElement m,out long epoch){epoch=0;return m.TryGetProperty("epoch",out var value)&&value.ValueKind==JsonValueKind.Number&&value.TryGetInt64(out epoch);}
     public void Configure(JsonElement m){config=m;PostConfiguration();}
-    public void PlayAudio(byte[] packet){if(ready)CoreWebView2.PostWebMessageAsJson("{\"type\":\"audio\",\"pcm\":\""+Convert.ToBase64String(packet,9,packet.Length-9)+"\"}");}
+    // Bytes 5-8: how old the packet's first sample was when the Mac sent it, in microseconds (0 from older Macs).
+    public void PlayAudio(byte[] packet){if(ready)CoreWebView2.PostWebMessageAsJson("{\"type\":\"audio\",\"age\":"+System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(5,4)).ToString(System.Globalization.CultureInfo.InvariantCulture)+",\"pcm\":\""+Convert.ToBase64String(packet,9,packet.Length-9)+"\"}");}
     public void ShowMacCursor(JsonElement m){if(ready)CoreWebView2.PostWebMessageAsJson(m.GetRawText());}
     void PostConfiguration()
     {

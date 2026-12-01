@@ -26,7 +26,7 @@ internal static class DiagnosticHostFields
     internal static Dictionary<string,double> Viewer(JsonElement m)
     {
         var fields=new Dictionary<string,double>();
-        foreach(string key in new[]{"fps","encodeMs","decodeMs","queueFrames","bufferedBytes","decoderQueue","recoveries"})
+        foreach(string key in new[]{"fps","encodeMs","decodeMs","queueFrames","bufferedBytes","decoderQueue","recoveries","audioMode","audioCaptureMs","audioBufferMs","audioTargetMs","audioOutputMs","audioGapMs","audioUnderruns","audioDrops","audioDroppedMs"})
             if(m.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.Number&&value.TryGetDouble(out double number)&&double.IsFinite(number)&&number>=0)fields[key]=number;
         return fields;
     }
