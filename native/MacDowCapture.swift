@@ -87,6 +87,17 @@ func jsonStatus(_ value: [String: Any]) {
     if let b = try? JSONSerialization.data(withJSONObject: value) { try? FileHandle.standardError.write(contentsOf:b + Data([10])) }
 }
 func die(_ message: String) -> Never { status(message, paused: true); exit(1) }
+// Restarts of a capture that macOS stopped, per minute, before the session is given up.
+let restartLimit = 12
+// Free space on the volume holding the user's files, in GB; nil when it cannot be read.
+func freeDiskGB() -> Double? {
+    let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityKey])
+    return values?.volumeAvailableCapacity.map { Double($0) / 1_000_000_000 }
+}
+func restartNote(freeGB: Double?) -> String {
+    guard let freeGB, freeGB < 20 else { return "macOS stopped the screen capture; mac-lan started it again" }
+    return "macOS stopped the screen capture, most likely because the Mac's disk is almost full (\(Int(freeGB)) GB free). mac-lan started it again; free up space on the Mac to stop these pauses"
+}
 func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 func mouseWheelEvent(delta:Int,point:CGPoint,flags:CGEventFlags) -> CGEvent? {
     guard delta >= -2400 && delta <= 2400 else { return nil }
@@ -269,6 +280,10 @@ struct CursorEncodingCache {
 
 final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
     var stream: SCStream?
+    // What the running stream was built from, so it can be started again; see restartCapture.
+    var captureFilter: SCContentFilter?
+    var captureConfig: SCStreamConfiguration?
+    var restarts: [TimeInterval] = []
     var selected: SCWindow?
     var owner: pid_t = 0
     var windowID: CGWindowID = 0
@@ -373,10 +388,8 @@ final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
         config.ignoreShadowsSingleWindow = true
         if codec == "h264" { setupEncoder() }
         else { jsonStatus(["type":"video","codec":"jpeg","width":width,"height":height,"fps":fps,"presentation":"fit"]) }
-        stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream!.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "MAC-DOW.capture", qos: .userInteractive))
-        if audio { try stream!.addStreamOutput(self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "mac-lan.audio", qos: .userInteractive)) }
-        try await stream!.startCapture()
+        captureFilter = filter; captureConfig = config
+        try await openStream(filter: filter, config: config)
         if audio { muteMacOutput() }
         // Input state and watchdog remain serialized on the main queue.
         DispatchQueue.main.async(execute: DispatchWorkItem {
@@ -437,7 +450,46 @@ final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
         DispatchQueue.main.sync { self.releaseAll();status(message,paused:true) }
         exit(1)
     }
-    func stream(_ stream: SCStream, didStopWithError error: Error) { shutdown("Capture stopped: \(error.localizedDescription)") }
+    func openStream(filter: SCContentFilter, config: SCStreamConfiguration) async throws {
+        let next = SCStream(filter: filter, configuration: config, delegate: self)
+        try next.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "MAC-DOW.capture", qos: .userInteractive))
+        if audio { try next.addStreamOutput(self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "mac-lan.audio", qos: .userInteractive)) }
+        adopt(next)
+        try await next.startCapture()
+    }
+    func adopt(_ next: SCStream) { stateLock.lock(); stream = next; stateLock.unlock() }
+    // Counts a stop of the running stream within the last minute; nil for one already replaced.
+    func retire(_ stopped: SCStream) -> Int? {
+        let time = now()
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard stopped === stream else { return nil }
+        stream = nil; restarts = restarts.filter { time - $0 < 60 } + [time]
+        return restarts.count
+    }
+    // macOS ends every screen capture when it clears caches on a nearly full disk: error -3821,
+    // "Stream was stopped by the system". The display, the encoder and the link to Windows are
+    // all still good, so the capture is started again in place and Windows sees a short freeze
+    // instead of a lost session. Any other stop, or a restart that fails, ends the helper as
+    // before so that Windows reconnects.
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        let stopped = error as NSError, message = "Capture stopped: \(error.localizedDescription)"
+        guard stopped.domain == SCStreamErrorDomain, stopped.code == -3821 else { shutdown(message) }
+        guard let count = retire(stream) else { return }
+        // A clean-up stops the capture a few times in a row; far more than that is something else.
+        guard count <= restartLimit, let captureFilter, let captureConfig else { shutdown(message) }
+        Task { await self.restartCapture(filter: captureFilter, config: captureConfig, message: message) }
+    }
+    func restartCapture(filter captureFilter: SCContentFilter, config captureConfig: SCStreamConfiguration, message: String) async {
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+            do {
+                try await openStream(filter: captureFilter, config: captureConfig)
+                status(restartNote(freeGB: freeDiskGB()))
+                return
+            } catch {}
+        }
+        shutdown(message)
+    }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         if type == .audio { sendAudio(sampleBuffer); return }
         guard type == .screen, sampleBuffer.isValid, let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -820,6 +872,8 @@ if args.contains("--self-test") {
     for bad in ["fit=", "fit=1920", "fit=1920x", "fit=x1080", "fit=1921x1080", "fit=1920x1081", "fit=1022x600", "fit=1024x598", "fit=3842x2160", "fit=3840x2162", "fit=-1920x1080", "fit=1920x1080x2", "fit=1920X1080", "audio", "1920x1080", "fit= 1920x1080"] {
         precondition(parseFit(bad) == nil, "unsafe fit argument accepted")
     }
+    precondition(restartNote(freeGB:8.9).contains("(8 GB free)") && restartNote(freeGB:8.9).contains("free up space"))
+    precondition(!restartNote(freeGB:nil).contains("disk") && !restartNote(freeGB:120).contains("disk"))
     var cursorCache=CursorEncodingCache(), encodes=0
     let raster=CursorRaster(pixels:Data([0,0,0,0]),width:1,height:1,bytesPerRow:4,size:CGSize(width:1,height:1),hotSpot:.zero)
     let encode:()->Data? = { encodes += 1; return Data([1,2,3]) }
