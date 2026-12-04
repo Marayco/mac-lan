@@ -343,4 +343,37 @@ Check(!DiscoveredHost.TryCreate("Mac\nforged","192.168.1.2",4433,new string('a',
 Check(!DiscoveredHost.TryCreate("Mac","192.168.1.2",80,new string('a',64),out _),"discovered privileged endpoint refused");
 Check(!DiscoveredHost.TryCreate("Mac","192.168.1.2",4433,"bad",out _),"discovered malformed fingerprint refused");
 Check(TabBarLayout.HeightPixels(96)==32&&TabBarLayout.HeightPixels(144)==48,"tab reservation scales with monitor DPI");
+{
+    var now=DateTimeOffset.Parse("2026-12-04T12:00:00Z");var old=now.AddMinutes(-1);
+    SharedItem Item(string name,long bytes=10,bool folder=false,DateTimeOffset? at=null)=>new(name,bytes,at??old,folder);
+    var memory=new SharedFolderMemory();var none=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var pc=new[]{Item("report.pdf"),Item("Photos",folder:true),Item(".mac-lan-1.partial"),Item("desktop.ini")};
+    var first=SharedFolderPlan.Compute(memory,new SharedItem[0],pc,null,null,now,none,SharedFolderPlan.LocalName);
+    Check(first.Upload.Count==0&&first.Download.Count==0,"shared items wait for a second matching listing before they are copied");
+    var second=SharedFolderPlan.Compute(memory,new SharedItem[0],pc,SharedFolderPlan.Index(new SharedItem[0]),SharedFolderPlan.Index(pc),now,none,SharedFolderPlan.LocalName);
+    Check(second.Upload.Select(i=>i.Name).Order().SequenceEqual(new[]{"Photos","report.pdf"})&&second.Download.Count==0,"new PC items go to the Mac, hidden and partial files stay");
+    var writing=new[]{Item("big.mov",at:now.AddMilliseconds(-500))};
+    Check(SharedFolderPlan.Compute(new SharedFolderMemory(),null,writing,null,SharedFolderPlan.Index(writing),now,none,SharedFolderPlan.LocalName).Upload.Count==0,"an item changed in the last two seconds is still being written");
+    var grown=new[]{Item("big.mov",bytes:20)};
+    Check(SharedFolderPlan.Compute(new SharedFolderMemory(),null,grown,null,SharedFolderPlan.Index(new[]{Item("big.mov")}),now,none,SharedFolderPlan.LocalName).Upload.Count==0,"an item that grew between listings waits");
+    var shared=new SharedFolderMemory();shared.Pc.Add("report.pdf");shared.Mac.Add("report.pdf");
+    var mac=new[]{Item("report.pdf"),Item("song.m4a")};var pcNow=new[]{Item("report.pdf")};
+    var both=SharedFolderPlan.Compute(shared,mac,pcNow,SharedFolderPlan.Index(mac),SharedFolderPlan.Index(pcNow),now,none,SharedFolderPlan.LocalName);
+    Check(both.Upload.Count==0&&both.Download.Single().Name=="song.m4a","new Mac items come to the PC and shared items are not copied again");
+    var busy=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"song.m4a"};
+    Check(SharedFolderPlan.Compute(shared,mac,pcNow,SharedFolderPlan.Index(mac),SharedFolderPlan.Index(pcNow),now,busy,SharedFolderPlan.LocalName).Download.Count==0,"an item already being copied is not queued twice");
+    var deleted=SharedFolderPlan.Compute(shared,mac,new SharedItem[0],SharedFolderPlan.Index(mac),SharedFolderPlan.Index(new SharedItem[0]),now,none,SharedFolderPlan.LocalName);
+    Check(!shared.Pc.Contains("report.pdf")&&shared.Mac.Contains("report.pdf")&&deleted.Download.All(i=>i.Name!="report.pdf"),"deleting a shared item on the PC does not bring the Mac copy back");
+    var macGone=new[]{Item("song.m4a")};
+    SharedFolderPlan.Compute(shared,macGone,new SharedItem[0],SharedFolderPlan.Index(macGone),null,now,none,SharedFolderPlan.LocalName);
+    Check(!shared.Mac.Contains("report.pdf"),"deleting on the Mac forgets the name there so a new item with that name is shared later");
+    var offline=new SharedFolderMemory();offline.Mac.Add("kept.txt");
+    SharedFolderPlan.Compute(offline,null,new SharedItem[0],null,null,now,none,SharedFolderPlan.LocalName);
+    Check(offline.Mac.Contains("kept.txt"),"an unavailable Mac listing forgets nothing");
+    var same=new SharedFolderMemory();var twin=new[]{Item("notes.txt")};
+    var twins=SharedFolderPlan.Compute(same,twin,twin,SharedFolderPlan.Index(twin),SharedFolderPlan.Index(twin),now,none,SharedFolderPlan.LocalName);
+    Check(twins.Upload.Count==0&&twins.Download.Count==0&&same.Pc.Contains("notes.txt")&&same.Mac.Contains("notes.txt"),"the same name on both computers counts as shared");
+    Check(SharedFolderPlan.LocalName("a:b?.txt")=="a_b_.txt"&&SharedFolderPlan.LocalName("CON.txt")=="_CON.txt"&&SharedFolderPlan.LocalName("dots...")=="dots"&&SharedFolderPlan.LocalName("...")=="item","Mac names become valid Windows names");
+    Check(SharedFolderPlan.Numbered("report.pdf",2,false)=="report (2).pdf"&&SharedFolderPlan.Numbered("Photos.2024",3,true)=="Photos.2024 (3)"&&SharedFolderPlan.Numbered("a",1,false)=="a","duplicate names get a number");
+}
 Console.WriteLine($"{count} checks passed; no windows, hooks, capture, or injected input.");

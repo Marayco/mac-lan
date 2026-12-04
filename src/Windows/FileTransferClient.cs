@@ -10,6 +10,8 @@ namespace MacDow.Windows;
 
 internal sealed record TransferProgress(long Sent,long Total);
 internal sealed record TransferReceipt(string Name,string Sha256,long Bytes);
+// The Mac accepts one upload at a time; this one can be retried once the other finishes.
+internal sealed class TransferBusyException(string message) : IOException(message);
 
 internal sealed class FileTransferClient
 {
@@ -21,7 +23,7 @@ internal sealed class FileTransferClient
             throw new ArgumentException("The paired Mac did not provide a valid transfer connection.");
         this.target=target;
     }
-    public async Task<TransferReceipt> SendAsync(FileTransferPackage package,IProgress<TransferProgress>? progress,CancellationToken cancellationToken)
+    public async Task<TransferReceipt> SendAsync(FileTransferPackage package,IProgress<TransferProgress>? progress,CancellationToken cancellationToken,bool reveal=false)
     {
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,target.SessionEnded);
         using var handler=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.None};
@@ -33,7 +35,10 @@ internal sealed class FileTransferClient
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",target.Token);
         request.Headers.Add("X-MacDow-Name",Convert.ToBase64String(Encoding.UTF8.GetBytes(package.Name)).TrimEnd('=').Replace('+','-').Replace('/','_'));
         request.Headers.Add("X-MacDow-Kind",package.Kind);
+        // Asks the Mac to show the saved item in Finder. Older Mac apps ignore it.
+        if(reveal)request.Headers.Add("X-MacDow-Reveal","1");
         using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,linked.Token);
+        if(response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.TooManyRequests)throw new TransferBusyException("Your Mac is already receiving a transfer. Wait for it to finish, then retry.");
         if(!response.IsSuccessStatusCode)
         {
             throw new IOException(response.StatusCode switch

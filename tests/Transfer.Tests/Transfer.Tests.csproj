@@ -5,5 +5,7 @@
     <Compile Include="../../src/Windows/FileTransferClient.cs" Link="FileTransferClient.cs"/>
     <Compile Include="../../src/Windows/FileTransferPackage.cs" Link="FileTransferPackage.cs"/>
     <Compile Include="../../src/Windows/FileTransferTarget.cs" Link="FileTransferTarget.cs"/>
+    <Compile Include="../../src/Windows/SharedFolderClient.cs" Link="SharedFolderClient.cs"/>
+    <ProjectReference Include="../../src/Core/Core.csproj"/>
   </ItemGroup>
 </Project>

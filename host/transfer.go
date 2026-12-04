@@ -178,7 +178,7 @@ func (t *transferReceiver) serveHTTP(w http.ResponseWriter, r *http.Request, pee
 		cancel()
 	}
 	if err := secureTransferRoot(t.root); err != nil {
-		transferError(w, http.StatusInternalServerError, "The Mac could not prepare Downloads/mac-lan.")
+		transferError(w, http.StatusInternalServerError, "The Mac could not prepare Desktop/mac-lan. Allow mac-lan to use the Desktop folder in System Settings > Privacy & Security > Files and Folders.")
 		return
 	}
 	stage, err := os.CreateTemp(t.root, ".macdow-transfer-*")
@@ -219,6 +219,9 @@ func (t *transferReceiver) serveHTTP(w http.ResponseWriter, r *http.Request, pee
 	if err != nil {
 		transferError(w, http.StatusBadRequest, "The Mac could not receive this file or folder. No existing files were replaced.")
 		return
+	}
+	if r.Header.Get("X-MacDow-Reveal") == "1" {
+		revealInFinder(filepath.Join(t.root, finalName))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

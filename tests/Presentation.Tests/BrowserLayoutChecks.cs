@@ -11,6 +11,21 @@ internal static class BrowserLayoutChecks
     internal static void Run()
     {
         using var agent=new RemoteAgent();
+        string sharedRoot=Path.Combine(Path.GetTempPath(),"files-window-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(sharedRoot,"mac-lan"));File.WriteAllText(Path.Combine(sharedRoot,"mac-lan","notes.txt"),"n");
+        File.WriteAllText(Path.Combine(sharedRoot,"outside.txt"),"o");
+        using(var shared=new SharedFolder(Path.Combine(sharedRoot,"mac-lan"),Path.Combine(sharedRoot,"state.json")))
+        {
+            var files=new FilesWindow(shared,()=>null,agent);
+            Check(files.WindowState==WindowState.Normal&&files.Width<=800&&files.Content is Microsoft.Web.WebView2.Wpf.WebView2,"Files opens as a compact shared-folder window drawn by its page");
+            var state=System.Text.Json.JsonSerializer.SerializeToElement(FilesWindow.State(shared));
+            var listed=state.GetProperty("items").EnumerateArray().ToArray();
+            Check(!state.GetProperty("connected").GetBoolean()&&listed.Length==1&&listed[0].GetProperty("name").GetString()=="notes.txt"&&listed[0].GetProperty("pc").GetBoolean()&&listed[0].GetProperty("mac").ValueKind==System.Text.Json.JsonValueKind.Null,"The page lists this PC's shared items without claiming where the Mac stands");
+            Check(shared.Send(new[]{Path.Combine(sharedRoot,"outside.txt")})==null&&shared.Jobs.Count==1&&!shared.Jobs[0].Automatic&&shared.Jobs[0].Text=="Waiting for your Mac","A dropped item waits in the queue until the Mac connects");
+            Check(!Descendants(files).OfType<FileBrowserPane>().Any(),"Opening Files does not load the advanced browser");
+            files.Close();
+        }
+        try{Directory.Delete(sharedRoot,true);}catch(IOException){}
         var window=new FileBrowserWindow(null,agent);
         Check(window.WindowState==WindowState.Maximized,"Files opens maximized for both computers");
         Check(window.Width<=Math.Min(1440,SystemParameters.WorkArea.Width)&&window.Height<=Math.Min(900,SystemParameters.WorkArea.Height),"Restored browser fits the work area");

@@ -10,6 +10,7 @@ using System.Text.Json;
 using MacDow.Windows;
 
 await ReceiveChecks.Run();
+SharedFolderChecks.Run();
 
 int checks=0;
 void Check(bool condition,string message){if(!condition)throw new Exception(message);checks++;Console.WriteLine("PASS "+message);}

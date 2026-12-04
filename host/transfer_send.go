@@ -123,7 +123,7 @@ func (t *transferReceiver) offerFile(path string, status func(string)) {
 		o.SHA256 = hex.EncodeToString(hash.Sum(nil))
 		o.ready = true
 		t.mu.Unlock()
-		status("File ready. On Windows open Files → Receive from Mac, then choose where to save it.")
+		status("File ready. Windows saves it to Desktop/mac-lan while it is connected.")
 	}()
 }
 func (t *transferReceiver) serveOutgoing(w http.ResponseWriter, r *http.Request, allowed func(string) bool) {

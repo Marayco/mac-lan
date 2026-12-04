@@ -420,7 +420,7 @@ final class HostApp: NSObject, NSApplicationDelegate, NetServiceDelegate, NSMenu
         if kind == "pair" {
             title = "Connect Windows to this Mac?"
             code = object["code"] as? String ?? ""
-            detail = "Allow only if Windows shows the same number. This Mac then remembers the PC: it can send files to Downloads/mac-lan, share the clipboard, view this screen and reconnect later without asking again. Keyboard and mouse stay off until you click the Mac view on Windows. Remove it with Forget Remembered PCs in this menu."
+            detail = "Allow only if Windows shows the same number. This Mac then remembers the PC: it can share files through Desktop/mac-lan, share the clipboard, view this screen and reconnect later without asking again. Keyboard and mouse stay off until you click the Mac view on Windows. Remove it with Forget Remembered PCs in this menu."
         } else if kind == "stream" {
             title = "Let Windows view this screen?"
             code = nil

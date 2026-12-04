@@ -39,12 +39,14 @@ internal sealed partial class MainWindow : Window
     Window? appWindow;
     string appLabel="";
     bool appSized;
-    FileBrowserWindow? filesWindow;
+    FilesWindow? filesWindow;
+    // Desktop\mac-lan, kept in step with Desktop/mac-lan on the Mac while connected.
+    readonly SharedFolder sharedFolder=new();
     // Runs commands on the Mac and accepts them from it; see RemoteAgent.
     readonly RemoteAgent remoteAgent=new();
     TerminalWindow? terminalWindow;
     ClipboardSync? clipboard;
-    bool remote,closing,connecting,openingFiles,awaitingFileTransfer,quitting;
+    bool remote,closing,connecting,awaitingFileTransfer,quitting;
     string? preferred;
     bool synchronizingMonitors;
     long lastLease;
@@ -124,6 +126,7 @@ internal sealed partial class MainWindow : Window
         Activated+=(_,_)=>{Topmost=remote&&session?.IsPaired==true;if(remote)Dispatcher.BeginInvoke(tabBar.KeepAbove,DispatcherPriority.Background);RefreshContext();TryAutomaticControl();};
         timer.Tick+=(_,_)=>Tick();timer.Start();
         reconnectTimer.Tick+=async(_,_)=>{reconnectTimer.Stop();await TryResume();};
+        Loaded+=(_,_)=>SendToShortcut.Apply(sharedFolder.SendToMenu);
         Loaded+=async(_,_)=>await CheckUpdates();updateTimer.Tick+=async(_,_)=>{updateTimer.Interval=AutomaticUpdate.CheckInterval(updateUptime.Elapsed);await CheckUpdates();};updateTimer.Start();
         Closing+=async(_,e)=>
         {
@@ -131,13 +134,13 @@ internal sealed partial class MainWindow : Window
             // The window's X only hides the connection page; Quit in the bar ends mac-lan.
             if(!quitting){e.Cancel=true;ShowDesktop();return;}
             if(awaitingFileTransfer){e.Cancel=true;return;}
-            if(filesWindow?.IsBusy==true)
+            if(filesWindow?.IsBusy==true||sharedFolder.IsBusy)
             {
                 // Keep the process alive until cancellation has closed the upload and removed any temporary folder ZIP.
                 e.Cancel=true;awaitingFileTransfer=true;gate.Disarm("shutdown");session?.Abort("Closed","app-closed");
-                await filesWindow.CancelAndWaitAsync();awaitingFileTransfer=false;Close();return;
+                await Task.WhenAll(filesWindow?.CancelAndWaitAsync()??Task.CompletedTask,sharedFolder.CancelAndWaitAsync());awaitingFileTransfer=false;Close();return;
             }
-            closing=true;Telemetry.Report("shutdown");gate.Disarm("shutdown");desktopWorkspace.Restore();keyboard.Dispose();timer.Stop();updateTimer.Stop();discoveryTimer.Stop();Native.UnregisterHotKey(new WindowInteropHelper(this).Handle,901);Native.RemoveClipboardFormatListener(new WindowInteropHelper(this).Handle);clipboard?.Dispose();clipboard=null;source?.RemoveHook(WndProc);appWindow?.Close();session?.Abort("Closed","app-closed");filesWindow?.Close();terminalWindow?.Close();remoteAgent.Dispose();desktop.Dispose();tabBar.Dispose();
+            closing=true;Telemetry.Report("shutdown");gate.Disarm("shutdown");desktopWorkspace.Restore();keyboard.Dispose();timer.Stop();updateTimer.Stop();discoveryTimer.Stop();Native.UnregisterHotKey(new WindowInteropHelper(this).Handle,901);Native.RemoveClipboardFormatListener(new WindowInteropHelper(this).Handle);clipboard?.Dispose();clipboard=null;source?.RemoveHook(WndProc);appWindow?.Close();session?.Abort("Closed","app-closed");sharedFolder.Dispose();filesWindow?.Close();terminalWindow?.Close();remoteAgent.Dispose();desktop.Dispose();tabBar.Dispose();
         };
     }
     internal void Quit(){quitting=true;Close();}
@@ -149,19 +152,19 @@ internal sealed partial class MainWindow : Window
         lastKeyframeRequest=now;session.Send(new{type="keyframe"});
     }
     Button MakeButton(string text,Action action){var b=new Button{Content=text,Margin=new Thickness(0,4,0,4),HorizontalAlignment=HorizontalAlignment.Left};b.Click+=(_,_)=>action();return b;}
-    async void ShowFiles()
+    void ShowFiles()
     {
-        if(openingFiles||closing||awaitingFileTransfer)return;
-        openingFiles=true;
-        try
-        {
-            gate.Disarm("files-open");SendLease();var previous=filesWindow;
-            if(previous!=null&&ReferenceEquals(previous.BoundSession,session)){previous.Activate();return;}
-            if(previous!=null){await previous.CancelAndWaitAsync();previous.Close();}
-            if(closing||awaitingFileTransfer)return;
-            var current=new FileBrowserWindow(session,remoteAgent);if(IsVisible)current.Owner=this;filesWindow=current;current.Closed+=(_,_)=>{if(ReferenceEquals(filesWindow,current))filesWindow=null;};current.Show();current.Activate();
-        }
-        finally{openingFiles=false;}
+        if(closing||awaitingFileTransfer)return;
+        gate.Disarm("files-open");SendLease();
+        if(filesWindow!=null){if(filesWindow.WindowState==WindowState.Minimized)filesWindow.WindowState=WindowState.Normal;filesWindow.Activate();return;}
+        var current=new FilesWindow(sharedFolder,()=>session,remoteAgent);if(IsVisible)current.Owner=this;filesWindow=current;
+        current.Closed+=(_,_)=>{if(ReferenceEquals(filesWindow,current))filesWindow=null;};current.Show();current.Activate();
+    }
+    // Paths from Explorer's Send to menu, or dropped on mac-lan from elsewhere.
+    internal void QueueSend(IReadOnlyList<string> paths)
+    {
+        if(closing||quitting||paths.Count==0)return;
+        sharedFolder.Send(paths);ShowFiles();
     }
     void ShowTerminal()
     {
@@ -322,7 +325,7 @@ internal sealed partial class MainWindow : Window
                 Volatile.Write(ref s.VideoQueueFrames,frames.Count);Volatile.Write(ref s.VideoQueueBytes,frames.Bytes);
             },DispatcherPriority.Background);
         };
-        s.Ended+=why=>Dispatcher.BeginInvoke(()=>{if(session==s){desktopWorkspace.Restore();clipboard?.Dispose();clipboard=null;paired=false;connecting=false;pairButton.Content="Connect";pairButton.IsEnabled=nearby.SelectedItem is DiscoveredHost;nearby.IsEnabled=nearby.Items.Count>0;streamSection.Visibility=Visibility.Collapsed;Telemetry.Report("stream-ended");gate.Disarm("disconnected");(appView??desktop).Clear();if(appWindow!=null)appWindow.Title=AppTitle();HandleEnded(s,why);}});
+        s.Ended+=why=>Dispatcher.BeginInvoke(()=>{if(session==s){desktopWorkspace.Restore();clipboard?.Dispose();clipboard=null;sharedFolder.Detach();paired=false;connecting=false;pairButton.Content="Connect";pairButton.IsEnabled=nearby.SelectedItem is DiscoveredHost;nearby.IsEnabled=nearby.Items.Count>0;streamSection.Visibility=Visibility.Collapsed;Telemetry.Report("stream-ended");gate.Disarm("disconnected");(appView??desktop).Clear();if(appWindow!=null)appWindow.Title=AppTitle();HandleEnded(s,why);}});
         return s;
     }
     void HandleMessage(Session s,JsonElement m)
@@ -330,7 +333,7 @@ internal sealed partial class MainWindow : Window
         if(session!=s||!m.TryGetProperty("type",out var t))return;
         switch(t.GetString())
         {
-            case "catalog":bool fresh=connecting,wasResume=resuming;paired=true;connecting=false;resuming=false;pairedAt=Environment.TickCount64;resumeToken=s.ResumeToken;trustedAttempt=false;autoConnectBackoff=120000;if(s.TrustedDevice is var(device,secret)&&lastHost!=null){trustedMacs.Remember(new(lastHost.Name,lastHost.Fingerprint,device,secret));Telemetry.Report("mac-remembered");}if(wasResume)Telemetry.Report("session-resumed");clipboard?.Dispose();clipboard=s.TransferTarget is TransferTarget shared?new ClipboardSync(shared):null;if(s.SupportsRemote&&s.TransferTarget is TransferTarget remoteTarget)remoteAgent.Link(remoteTarget);else remoteAgent.Unlink();
+            case "catalog":bool fresh=connecting,wasResume=resuming;paired=true;connecting=false;resuming=false;pairedAt=Environment.TickCount64;resumeToken=s.ResumeToken;trustedAttempt=false;autoConnectBackoff=120000;if(s.TrustedDevice is var(device,secret)&&lastHost!=null){trustedMacs.Remember(new(lastHost.Name,lastHost.Fingerprint,device,secret));Telemetry.Report("mac-remembered");}if(wasResume)Telemetry.Report("session-resumed");clipboard?.Dispose();clipboard=s.TransferTarget is TransferTarget shared?new ClipboardSync(shared):null;if(s.SupportsRemote&&s.TransferTarget is TransferTarget remoteTarget)remoteAgent.Link(remoteTarget);else remoteAgent.Unlink();if(s.TransferTarget is TransferTarget folderTarget)sharedFolder.Attach(folderTarget,lastHost?.Name);
                 // A fresh pairing already approved viewing, so close the connection page and show the Mac.
                 if(fresh&&wasResume)Dispatcher.BeginInvoke(()=>{if(session==s&&paired)ResumeView();},DispatcherPriority.Background);
                 else if(fresh)Dispatcher.BeginInvoke(()=>{if(session==s&&paired){connectionWindow?.Close();ShowRemote();}},DispatcherPriority.Background);
@@ -612,7 +615,7 @@ internal sealed partial class MainWindow : Window
         try{Directory.CreateDirectory(Telemetry.DirectoryPath);Process.Start(new ProcessStartInfo("explorer.exe"){Arguments="\""+Telemetry.DirectoryPath+"\"",UseShellExecute=true});}
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){LogDiagnostic("logs-folder-failed","open",error:ex);status.Text="Logs folder: "+Telemetry.DirectoryPath;}
     }
-    void Disconnect(){CancelReconnect();remoteAgent.Unlink();desktopWorkspace.Restore();clipboard?.Dispose();clipboard=null;paired=false;pairButton.Content="Connect";pairButton.IsEnabled=!connecting&&nearby.SelectedItem is DiscoveredHost;streamSection.Visibility=Visibility.Collapsed;gate.Disarm("disconnected");if(session!=null){var old=session;session=null;old.Abort("Disconnected","user-disconnect");_ = old.DisposeAsync();}desktop.Clear();appView?.Clear();windows.ItemsSource=null;status.Text="Disconnected. Control is released.";}
+    void Disconnect(){CancelReconnect();remoteAgent.Unlink();desktopWorkspace.Restore();clipboard?.Dispose();clipboard=null;sharedFolder.Detach();paired=false;pairButton.Content="Connect";pairButton.IsEnabled=!connecting&&nearby.SelectedItem is DiscoveredHost;streamSection.Visibility=Visibility.Collapsed;gate.Disarm("disconnected");if(session!=null){var old=session;session=null;old.Abort("Disconnected","user-disconnect");_ = old.DisposeAsync();}desktop.Clear();appView?.Clear();windows.ItemsSource=null;status.Text="Disconnected. Control is released.";}
     void RefreshMonitors()
     {
         var all=Native.Monitors();if(all.Count==0)return;
@@ -653,7 +656,7 @@ internal sealed partial class MainWindow : Window
     async Task PrepareUpdateRestart()
     {
         gate.Disarm("shutdown");awaitingFileTransfer=true;
-        try{if(filesWindow?.IsBusy==true)await filesWindow.CancelAndWaitAsync();}
+        try{await Task.WhenAll(filesWindow?.CancelAndWaitAsync()??Task.CompletedTask,sharedFolder.CancelAndWaitAsync());}
         finally
         {
             awaitingFileTransfer=false;
@@ -669,7 +672,7 @@ internal sealed partial class MainWindow : Window
     bool UpdateSessionActive()
     {
         bool inUse=IsVisible||appWindow!=null||connectionWindow!=null||terminalWindow is {IsVisible:true}||filesWindow is {IsVisible:true};
-        return remoteAgent.State.Busy||connecting||Reconnecting||openingFiles||gate.CanRoute||filesWindow?.IsBusy==true||inUse&&(session?.IsReady==true||session?.IsStarting==true);
+        return remoteAgent.State.Busy||connecting||Reconnecting||gate.CanRoute||filesWindow?.IsBusy==true||sharedFolder.IsBusy||inUse&&(session?.IsReady==true||session?.IsStarting==true);
     }
     async Task CheckUpdates()
     {

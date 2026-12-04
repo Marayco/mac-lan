@@ -244,6 +244,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.transfers.serveHTTP(w, r, s.peerAllowed)
 		return
 	}
+	if (r.URL.Path == "/shared" || strings.HasPrefix(r.URL.Path, "/shared/")) && s.transfers != nil {
+		s.transfers.serveShared(w, r, s.peerAllowed)
+		return
+	}
 	if r.URL.Path == "/remote" && s.transfers != nil && s.remote != nil {
 		s.serveRemote(w, r)
 		return

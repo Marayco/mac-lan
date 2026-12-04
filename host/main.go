@@ -180,9 +180,9 @@ func hostSession(helper, address string, gui, noUpdates, terminalConsent bool, c
 	s := &server{token: token, peerAllowed: privateIP, slot: make(chan struct{}, 1), trust: trust}
 	userHome, err := os.UserHomeDir()
 	if err != nil {
-		return errors.New("Cannot locate the Mac Downloads folder")
+		return errors.New("Cannot locate the Mac home folder")
 	}
-	s.transfers = newTransferReceiver(filepath.Join(userHome, "Downloads", "mac-lan"))
+	s.transfers = newTransferReceiver(filepath.Join(userHome, "Desktop", "mac-lan"))
 	s.clipboard = macClipboard()
 	remoteLink := startRemoteHost()
 	defer remoteLink.close()
@@ -249,13 +249,13 @@ func hostSession(helper, address string, gui, noUpdates, terminalConsent bool, c
 	}
 	if gui {
 		s.pair = func(peer, code string) bool {
-			return broker.ask("pair", map[string]any{"peer": peer, "code": code, "message": "Allowing remembers this PC: it can send files to Downloads/mac-lan, view this screen and reconnect later without asking again. Keyboard and mouse stay off until you click the Mac view on Windows. Use Forget Remembered PCs in the mac-lan menu to remove it."}, 45*time.Second)
+			return broker.ask("pair", map[string]any{"peer": peer, "code": code, "message": "Allowing remembers this PC: it can share files through Desktop/mac-lan, view this screen and reconnect later without asking again. Keyboard and mouse stay off until you click the Mac view on Windows. Use Forget Remembered PCs in the mac-lan menu to remove it."}, 45*time.Second)
 		}
 	} else {
 		s.pair = func(peer, code string) bool {
 			fmt.Printf("Windows pairing request: %s. Compare this number on Windows.\n", code)
 			if !terminalConsent {
-				return nativeConsent("Pair with your Windows PC?\n\nCompare this number on Windows: " + code + "\n\nAllowing remembers this PC: it can send files to Downloads/mac-lan, view this screen and reconnect later without asking again. Only allow the request you started.")
+				return nativeConsent("Pair with your Windows PC?\n\nCompare this number on Windows: " + code + "\n\nAllowing remembers this PC: it can share files through Desktop/mac-lan, view this screen and reconnect later without asking again. Only allow the request you started.")
 			}
 			fmt.Print("Type ALLOW to approve this pairing request: ")
 			return scanner.Scan() && scanner.Text() == "ALLOW"

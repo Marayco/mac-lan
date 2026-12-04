@@ -24,10 +24,9 @@ internal sealed class FileBrowserWindow : Window
     CancellationTokenSource? localNavigation,macNavigation,operation;
     TaskCompletionSource? settled;
     TaskCompletionSource? dropSettled;
-    FileTransferWindow? simple;
     bool busy,preparingDrop,closed,loaded,sessionExpired,wasReady,closingAfterCancel;
     public Session? BoundSession=>session;
-    public bool IsBusy=>busy||preparingDrop||simple?.IsBusy==true;
+    public bool IsBusy=>busy||preparingDrop;
     bool Ready=>!sessionExpired&&agent.State is {Connected:true,PeerAccepts:true};
 
     public FileBrowserWindow(Session? session,RemoteAgent agent)
@@ -44,8 +43,8 @@ internal sealed class FileBrowserWindow : Window
         layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
 
         var heading=new DockPanel{Margin=new Thickness(0,0,0,12)};
-        simpleButton=Button("Simple transfer…",ShowSimple);
-        simpleButton.ToolTip="Send or receive files without Remote Commands";
+        simpleButton=Button("Back to shared folder",Close);
+        simpleButton.ToolTip="The shared folder works without Remote Commands";
         DockPanel.SetDock(simpleButton,Dock.Right);
         heading.Children.Add(simpleButton);
         var title=new TextBlock{Text="Files",FontSize=22,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};
@@ -108,7 +107,7 @@ internal sealed class FileBrowserWindow : Window
         Closed+=(_,_)=>
         {
             closed=true;agent.StateChanged-=RemoteStateChanged;if(session!=null)session.Ended-=SessionEnded;
-            lifetime.Cancel();localNavigation?.Cancel();macNavigation?.Cancel();operation?.Cancel();simple?.Close();lifetime.Dispose();
+            lifetime.Cancel();localNavigation?.Cancel();macNavigation?.Cancel();operation?.Cancel();lifetime.Dispose();
         };
         RefreshState();
     }
@@ -145,9 +144,9 @@ internal sealed class FileBrowserWindow : Window
         }
         connection.Text=ready?$"Connected to {state.PeerName}":"";
         string unavailable=sessionExpired?"Your Mac disconnected. Reconnect, then open Files again."
-            :!agent.Available?"Mac browsing needs the remote helper. Use Simple transfer to send files to a paired Mac."
+            :!agent.Available?"Mac browsing needs the remote helper. Use the shared folder to send files to a paired Mac."
             :!state.Connected?"Connect to your Mac to browse its folders."
-            :"On the Mac, open mac-lan → Remote Commands… and enable ‘Let the paired PC run commands on this Mac’, or use Simple transfer.";
+            :"On the Mac, open mac-lan → Remote Commands… and enable ‘Let the paired PC run commands on this Mac’, or use the shared folder.";
         mac.SetAvailable(ready,ready?"":unavailable);
         if(!ready)
         {
@@ -260,19 +259,12 @@ internal sealed class FileBrowserWindow : Window
             if(!closed&&!closingAfterCancel)RefreshState();
         }
     }
-    void ShowSimple()
-    {
-        if(IsBusy)return;
-        if(simple!=null){simple.Activate();return;}
-        var window=new FileTransferWindow(session){Owner=this};simple=window;
-        try{window.ShowDialog();}finally{simple=null;Refresh();}
-    }
     public Task CancelAndWaitAsync()
     {
         operation?.Cancel();
-        return Task.WhenAll(settled?.Task??Task.CompletedTask,dropSettled?.Task??Task.CompletedTask,simple?.CancelAndWaitAsync()??Task.CompletedTask);
+        return Task.WhenAll(settled?.Task??Task.CompletedTask,dropSettled?.Task??Task.CompletedTask);
     }
     async Task CloseAfterCancel()
-    {await CancelAndWaitAsync();simple?.Close();if(!closed)Close();}
+    {await CancelAndWaitAsync();if(!closed)Close();}
     static string Size(long bytes)=>bytes>=1L<<30?$"{bytes/(double)(1L<<30):0.0} GB":bytes>=1<<20?$"{bytes/(double)(1<<20):0.0} MB":bytes>=1024?$"{bytes/1024d:0.0} KB":$"{bytes} B";
 }

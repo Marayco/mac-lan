@@ -95,5 +95,6 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\mac-lan.lnk"
   Delete "$DESKTOP\mac-lan.lnk"
+  Delete "$SENDTO\Mac (mac-lan).lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

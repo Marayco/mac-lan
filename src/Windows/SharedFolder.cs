@@ -1,0 +1,323 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using MacDow.Core;
+
+namespace MacDow.Windows;
+
+internal enum SharedJobKind{Send,Receive,Offer}
+
+internal sealed class SharedJob(int id,SharedJobKind kind,string name,bool folder)
+{
+    public int Id {get;}=id;
+    public SharedJobKind Kind {get;}=kind;
+    public string Name {get;}=name;
+    public bool Folder {get;}=folder;
+    public string? Source {get;init;}
+    public SharedItem? MacItem {get;init;}
+    public FileOffer? Offer {get;init;}
+    // Created by the folder sync rather than by a drop, a pick or Send to.
+    public bool Automatic {get;init;}
+    public bool Failed {get;set;}
+    public bool Running {get;set;}
+    public string Text {get;set;}="";
+    public long Done {get;set;}
+    public long Total {get;set;}
+    public DateTime RetryAfter {get;set;}
+}
+
+// The two-way shared folder: Desktop\mac-lan on this PC and Desktop/mac-lan on the Mac.
+// New items on either side are copied to the other while the Mac is connected. Items
+// dropped on the Files window, picked there or sent from Explorer go to the Mac first,
+// then are copied into this PC's folder. Deleting never propagates.
+// All state changes happen on the thread that created it (the UI thread).
+internal sealed class SharedFolder : IDisposable
+{
+    static readonly TimeSpan PollInterval=TimeSpan.FromSeconds(2);
+    readonly string statePath;
+    readonly SharedFolderMemory memory=new();
+    readonly List<SharedJob> jobs=new();
+    readonly Dictionary<string,(string Direction,DateTime At)> recent=new(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string,SharedItem>? previousMac,previousPc;
+    TransferTarget? target;
+    CancellationTokenSource? attached;
+    CancellationTokenSource? current;
+    TaskCompletionSource? currentDone;
+    TaskCompletionSource kick=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    string? lastOffer;
+    int nextId;
+    long lastRaise;
+    bool disposed;
+
+    public string LocalRoot {get;}
+    public string? MacName {get;private set;}
+    public bool Connected=>target!=null;
+    // False when the connected Mac app is too old to list its folder.
+    public bool MacListing {get;private set;}=true;
+    public string? Problem {get;private set;}
+    public bool RevealOnSend {get;private set;}=true;
+    public bool SendToMenu {get;private set;}=true;
+    public IReadOnlyList<SharedItem> MacItems {get;private set;}=Array.Empty<SharedItem>();
+    public IReadOnlyList<SharedItem> PcItems {get;private set;}=Array.Empty<SharedItem>();
+    public IReadOnlyList<SharedJob> Jobs=>jobs;
+    public bool IsBusy=>current!=null;
+    public event Action? Changed;
+    string? notice;
+    DateTime noticeAt;
+    // A one-off message, such as an item that could not be added. It fades after a while.
+    public string? Notice=>notice!=null&&DateTime.UtcNow-noticeAt<TimeSpan.FromSeconds(12)?notice:null;
+    public void Note(string text){notice=text;noticeAt=DateTime.UtcNow;Raise();}
+
+    public SharedFolder(string? localRoot=null,string? statePath=null)
+    {
+        LocalRoot=localRoot??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"mac-lan");
+        this.statePath=statePath??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MAC-DOW","shared-folder.json");
+        Load();
+        try{PcItems=SharedFolderFiles.List(LocalRoot);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
+    }
+
+    public (string Direction,DateTime At)? Recent(string name)=>recent.TryGetValue(name,out var value)&&DateTime.UtcNow-value.At<TimeSpan.FromMinutes(2)?value:null;
+
+    void Load()
+    {
+        try
+        {
+            if(!File.Exists(statePath))return;
+            using var json=JsonDocument.Parse(File.ReadAllBytes(statePath));var root=json.RootElement;
+            foreach(var (property,set) in new[]{("mac",memory.Mac),("pc",memory.Pc)})
+                if(root.TryGetProperty(property,out var names)&&names.ValueKind==JsonValueKind.Array)
+                    foreach(var name in names.EnumerateArray())if(name.GetString() is {Length:>0} text)set.Add(text);
+            if(root.TryGetProperty("revealOnSend",out var reveal)&&reveal.ValueKind is JsonValueKind.True or JsonValueKind.False)RevealOnSend=reveal.GetBoolean();
+            if(root.TryGetProperty("sendToMenu",out var menu)&&menu.ValueKind is JsonValueKind.True or JsonValueKind.False)SendToMenu=menu.GetBoolean();
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
+    }
+    void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+            string temporary=statePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+            File.WriteAllBytes(temporary,JsonSerializer.SerializeToUtf8Bytes(new{mac=memory.Mac.Order(),pc=memory.Pc.Order(),revealOnSend=RevealOnSend,sendToMenu=SendToMenu}));
+            File.Move(temporary,statePath,true);
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
+    }
+
+    void Raise(bool throttle=false)
+    {
+        long now=Environment.TickCount64;
+        if(throttle&&now-lastRaise<120)return;
+        lastRaise=now;Changed?.Invoke();
+    }
+    void Kick()=>kick.TrySetResult();
+
+    public void SetRevealOnSend(bool value){RevealOnSend=value;Save();Raise();}
+    public void SetSendToMenu(bool value){SendToMenu=value;Save();SendToShortcut.Apply(value);Raise();}
+
+    public void Attach(TransferTarget transfer,string? macName)
+    {
+        if(disposed)return;
+        Detach();
+        target=transfer;MacName=macName;MacListing=true;Problem=null;previousMac=null;lastOffer=null;
+        attached=CancellationTokenSource.CreateLinkedTokenSource(transfer.SessionEnded);
+        _=RunAsync(transfer,attached.Token);
+        Raise();
+    }
+    public void Detach()
+    {
+        attached?.Cancel();attached=null;target=null;current?.Cancel();
+        jobs.RemoveAll(job=>job.Automatic&&!job.Running||job.Kind==SharedJobKind.Offer&&!job.Running);
+        foreach(var job in jobs.Where(j=>!j.Running)){job.Failed=false;job.Text="";}
+        Raise();
+    }
+    public Task CancelAndWaitAsync(){current?.Cancel();return currentDone?.Task??Task.CompletedTask;}
+
+    // Items the user dropped, picked or sent from Explorer. They go ahead of folder sync.
+    public string? Send(IEnumerable<string> paths)
+    {
+        string? problem=null;int added=0;
+        int insertAt=jobs.FindIndex(job=>job.Automatic&&!job.Running);if(insertAt<0)insertAt=jobs.Count;
+        foreach(string selected in paths)
+        {
+            try
+            {
+                string path=Path.TrimEndingDirectorySeparator(Path.GetFullPath(selected));
+                var attributes=File.GetAttributes(path);
+                if((attributes&FileAttributes.ReparsePoint)!=0){problem="Shortcuts and linked folders can't be sent. Choose the original file instead.";continue;}
+                string name=Path.GetFileName(path);FileTransferPackage.ValidateName(name);
+                if(jobs.Any(job=>job.Source!=null&&string.Equals(job.Source,path,StringComparison.OrdinalIgnoreCase)&&!job.Failed))continue;
+                jobs.Insert(insertAt++,new SharedJob(++nextId,SharedJobKind.Send,name,(attributes&FileAttributes.Directory)!=0){Source=path,Text=Connected?"Waiting":"Waiting for your Mac"});
+                added++;
+            }
+            catch(Exception e)when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or NotSupportedException)
+            {problem=e is InvalidDataException?e.Message:"One of these items can't be read. Check that it still exists and you can open it.";}
+        }
+        if(problem!=null)Note(problem);
+        if(added>0){Kick();Raise();}
+        return problem;
+    }
+    public void Cancel(int id)
+    {
+        var job=jobs.FirstOrDefault(j=>j.Id==id);if(job==null)return;
+        if(job.Running){current?.Cancel();return;}
+        jobs.Remove(job);Raise();
+    }
+    public void Retry(int id)
+    {
+        var job=jobs.FirstOrDefault(j=>j.Id==id);if(job==null||!job.Failed)return;
+        job.Failed=false;job.Text="Waiting";job.RetryAfter=default;Kick();Raise();
+    }
+
+    public async Task<string?> RevealOnMacAsync(string? name)
+    {
+        if(target is not TransferTarget transfer)return "Connect to your Mac first.";
+        try{using var client=new SharedFolderClient(transfer);await client.RevealAsync(name,CancellationToken.None);return null;}
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.";}
+    }
+    public void ShowOnPc(string? name)
+    {
+        try
+        {
+            Directory.CreateDirectory(LocalRoot);
+            string path=name==null?LocalRoot:Path.Combine(LocalRoot,name);
+            if(name!=null&&(Path.GetFileName(path)!=name||!File.Exists(path)&&!Directory.Exists(path))){path=LocalRoot;name=null;}
+            var start=new ProcessStartInfo("explorer.exe"){UseShellExecute=false};
+            if(name==null)start.ArgumentList.Add(path);else start.ArgumentList.Add("/select,"+path);
+            Process.Start(start)?.Dispose();
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){}
+    }
+
+    async Task RunAsync(TransferTarget transfer,CancellationToken token)
+    {
+        using var shared=new SharedFolderClient(transfer);
+        using var offers=new FileReceiveClient(transfer);
+        while(!token.IsCancellationRequested&&!disposed)
+        {
+            try
+            {
+                await PollAsync(shared,offers,token);
+                if(token.IsCancellationRequested)break;
+                var job=jobs.FirstOrDefault(j=>!j.Failed&&!j.Running&&j.RetryAfter<=DateTime.UtcNow);
+                if(job!=null){await ExecuteAsync(job,transfer,shared,offers,token);continue;}
+            }
+            catch(Exception e)when(e is not OutOfMemoryException){Telemetry.Log.Record("shared-folder","loop-failed",error:e);}
+            var wake=kick.Task;
+            try{await Task.WhenAny(wake,Task.Delay(PollInterval,token));}catch(OperationCanceledException){}
+            if(wake.IsCompleted)kick=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    async Task PollAsync(SharedFolderClient shared,FileReceiveClient offers,CancellationToken token)
+    {
+        IReadOnlyList<SharedItem>? mac=null;
+        try
+        {
+            if(MacListing)
+            {
+                mac=await shared.ListAsync(token);
+                if(mac==null)MacListing=false;
+                Problem=null;
+            }
+        }
+        catch(OperationCanceledException){return;}
+        catch(Exception e)when(e is IOException or HttpRequestException){mac=null;Problem=e is IOException?e.Message:null;}
+        IReadOnlyList<SharedItem> pc;
+        try{pc=await Task.Run(()=>SharedFolderFiles.List(LocalRoot),token);}
+        catch(OperationCanceledException){return;}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){Problem="This PC's shared folder can't be opened: "+LocalRoot;Raise();return;}
+        if(token.IsCancellationRequested)return;
+        var busy=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var job in jobs){busy.Add(job.Name);if(job.MacItem!=null)busy.Add(job.MacItem.Name);}
+        var actions=SharedFolderPlan.Compute(memory,mac,pc,previousMac,previousPc,DateTimeOffset.UtcNow,busy,SharedFolderPlan.LocalName);
+        foreach(var item in actions.Upload)
+            jobs.Add(new SharedJob(++nextId,SharedJobKind.Send,item.Name,item.Folder){Source=Path.Combine(LocalRoot,item.Name),Automatic=true,Text="Waiting",Total=item.Bytes});
+        foreach(var item in actions.Download)
+            jobs.Add(new SharedJob(++nextId,SharedJobKind.Receive,item.Name,item.Folder){MacItem=item,Automatic=true,Text="Waiting",Total=item.Bytes});
+        if(mac!=null){MacItems=mac;previousMac=SharedFolderPlan.Index(mac);}
+        PcItems=pc;previousPc=SharedFolderPlan.Index(pc);
+        if(actions.Upload.Count+actions.Download.Count>0)Save();
+        // A file chosen with Send File to Windows in the Mac menu arrives in the shared folder too.
+        try
+        {
+            var offer=await offers.GetOfferAsync(token);
+            if(offer.Id!=lastOffer&&!jobs.Any(j=>j.Offer?.Id==offer.Id)){lastOffer=offer.Id;jobs.Insert(0,new SharedJob(++nextId,SharedJobKind.Offer,offer.Name,false){Offer=offer,Text="Waiting",Total=offer.Bytes});}
+        }
+        catch(Exception e)when(e is InvalidDataException or IOException or HttpRequestException or JsonException or OperationCanceledException){}
+        Raise();
+    }
+
+    async Task ExecuteAsync(SharedJob job,TransferTarget transfer,SharedFolderClient shared,FileReceiveClient offers,CancellationToken session)
+    {
+        using var cancel=CancellationTokenSource.CreateLinkedTokenSource(session);
+        current=cancel;currentDone=new(TaskCreationOptions.RunContinuationsAsynchronously);job.Running=true;job.Done=0;Raise();
+        var progress=new Progress<TransferProgress>(p=>{job.Done=p.Sent;job.Total=p.Total;Raise(true);});
+        try
+        {
+            switch(job.Kind)
+            {
+                case SharedJobKind.Send:await SendAsync(job,transfer,progress,cancel.Token);break;
+                case SharedJobKind.Receive:
+                {
+                    job.Text="Copying from your Mac";Raise();
+                    string saved=await shared.DownloadAsync(job.MacItem!,LocalRoot,progress,cancel.Token);
+                    memory.Mac.Add(job.MacItem!.Name);memory.Pc.Add(saved);recent[saved]=("from-mac",DateTime.UtcNow);
+                    break;
+                }
+                case SharedJobKind.Offer:
+                {
+                    job.Text="Copying from your Mac";Raise();
+                    var offer=job.Offer!;string local=SharedFolderPlan.LocalName(offer.Name);string saved="";
+                    Directory.CreateDirectory(LocalRoot);
+                    for(int index=1;index<=10000&&saved.Length==0;index++)
+                    {
+                        string candidate=SharedFolderPlan.Numbered(local,index,false),path=Path.Combine(LocalRoot,candidate);
+                        if(!File.Exists(path)&&!Directory.Exists(path))saved=candidate;
+                    }
+                    memory.Pc.Add(saved);
+                    await offers.ReceiveAsync(offer,Path.Combine(LocalRoot,saved),progress,cancel.Token);
+                    recent[saved]=("from-mac",DateTime.UtcNow);
+                    break;
+                }
+            }
+            jobs.Remove(job);Save();
+        }
+        catch(OperationCanceledException)
+        {
+            if(session.IsCancellationRequested&&!job.Automatic&&job.Kind==SharedJobKind.Send){job.Text="Waiting for your Mac";job.Done=0;}
+            else jobs.Remove(job);
+        }
+        catch(TransferBusyException){job.Text="Your Mac is finishing another transfer";job.RetryAfter=DateTime.UtcNow.AddSeconds(3);}
+        catch(Exception e)when(e is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException or JsonException or ArgumentException)
+        {
+            job.Failed=true;
+            job.Text=e is IOException or InvalidDataException?e.Message:e is HttpRequestException?"Your Mac didn't respond. Check the connection, then retry.":"This item can't be read. Check that it still exists, then retry.";
+        }
+        finally{job.Running=false;current=null;currentDone.TrySetResult();Raise();}
+    }
+
+    async Task SendAsync(SharedJob job,TransferTarget transfer,IProgress<TransferProgress> progress,CancellationToken token)
+    {
+        string source=job.Source!;
+        bool inside=string.Equals(Path.GetDirectoryName(source),Path.TrimEndingDirectorySeparator(Path.GetFullPath(LocalRoot)),StringComparison.OrdinalIgnoreCase);
+        job.Text=job.Folder?"Packing folder":"Sending to your Mac";Raise();
+        using var package=job.Folder?await FileTransferPackage.CreateFolderAsync(source,null,token):FileTransferPackage.CreateFile(source);
+        job.Text="Sending to your Mac";job.Total=package.Length;Raise();
+        var receipt=await new FileTransferClient(transfer).SendAsync(package,progress,token,RevealOnSend);
+        memory.Mac.Add(receipt.Name);
+        if(inside){memory.Pc.Add(job.Name);recent[job.Name]=("to-mac",DateTime.UtcNow);return;}
+        job.Text="Adding to this PC's folder";Raise();
+        try
+        {
+            string saved=await Task.Run(()=>SharedFolderFiles.CopyIn(source,LocalRoot,token),token);
+            memory.Pc.Add(saved);recent[saved]=("to-mac",DateTime.UtcNow);
+        }
+        // The Mac already has it; a failed local copy must not send it again on retry.
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){Note($"{job.Name} is on your Mac, but it couldn't be copied into this PC's folder.");}
+    }
+
+    public void Dispose(){disposed=true;Detach();}
+}

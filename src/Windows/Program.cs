@@ -50,11 +50,20 @@ internal static class Program
         bool layoutSmoke=args.Length==2&&args[0] is "--layout-smoke" or "--bar-preview";
         using var instance=new Mutex(true,@"Local\mac-lan-single-instance",out bool firstInstance);
         using var activate=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\mac-lan-activate");
+        // Explorer's "Send to > Mac (mac-lan)" starts mac-lan.exe --send with the selected paths.
+        // They are handed to the running copy, or to this one once it starts.
+        using var sendRequests=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\mac-lan-send");
+        bool sending=args.Length>1&&args[0]==SendToShortcut.Argument;
+        if(sending)
+        {
+            try{SendToShortcut.Enqueue(args.Skip(1).ToArray());}
+            catch(Exception e)when(e is System.IO.IOException or UnauthorizedAccessException){sending=false;}
+        }
         if(!firstInstance&&!layoutSmoke)
         {
             // An updater relaunch can overlap a closing copy briefly; wait for it before giving up.
             try{firstInstance=instance.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){firstInstance=true;}
-            if(!firstInstance){activate.Set();return;}
+            if(!firstInstance){(sending?sendRequests:activate).Set();return;}
         }
         var app=new Application { ShutdownMode=ShutdownMode.OnMainWindowClose };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/mac-lan;component/Theme.xaml",UriKind.Relative)});
@@ -67,7 +76,9 @@ internal static class Program
         app.DispatcherUnhandledException+=(_,e)=>{Telemetry.Log.Record("fatal","ui-unhandled",error:e.Exception);MessageBox.Show("mac-lan stopped safely. Reopen it to reconnect. Logs are saved on this PC in "+Telemetry.DirectoryPath,"mac-lan");app.Shutdown(1);e.Handled=true;};
         var main=new MainWindow();
         var watcher=new Thread(()=>{while(activate.WaitOne()){try{app.Dispatcher.BeginInvoke(main.ActivateFromSecondLaunch);}catch(TaskCanceledException){return;}}}){IsBackground=true,Name="mac-lan activation"};
-        if(!layoutSmoke)watcher.Start();
+        var sendWatcher=new Thread(()=>{while(sendRequests.WaitOne()){try{app.Dispatcher.BeginInvoke(()=>main.QueueSend(SendToShortcut.Drain()));}catch(TaskCanceledException){return;}}}){IsBackground=true,Name="mac-lan send to"};
+        if(!layoutSmoke){watcher.Start();sendWatcher.Start();}
+        if(sending)app.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,()=>main.QueueSend(SendToShortcut.Drain()));
         app.SessionEnding+=(_,_)=>main.Quit();
         try{app.Run(main);}finally{Telemetry.Flush().Wait(TimeSpan.FromSeconds(2));}
     }
