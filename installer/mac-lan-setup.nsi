@@ -57,8 +57,8 @@ Section "mac-lan" SecApp
   CreateShortcut "$SMPROGRAMS\mac-lan.lnk" "$INSTDIR\mac-lan.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "mac-lan"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "tbhtho"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/tbhtho/mac-lan"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "m4rc3lsowhat"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/m4rc3lsowhat/mac-lan"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\mac-lan.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall mac-lan.exe"'

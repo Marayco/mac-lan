@@ -11,7 +11,7 @@ View and control a Mac from a Windows PC on the same network, share files and th
   <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT">
 </p>
 
-<p align="center"><a href="https://github.com/tbhtho/mac-lan/releases/latest"><b>Download the latest preview</b></a></p>
+<p align="center"><a href="https://github.com/m4rc3lsowhat/mac-lan/releases/latest"><b>Download the latest preview</b></a></p>
 
 ## What it is
 
