@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src https://maclan-thumbs.local data:">
+<title>Clip Library</title>
+<style>
+:root{
+  --window:#1e1e1e;--toolbar:#2b2b2b;--toolbar-edge:#000;--group:#262626;--field:#323232;
+  --label:rgba(255,255,255,.88);--secondary:rgba(255,255,255,.55);--tertiary:rgba(255,255,255,.32);
+  --separator:rgba(255,255,255,.09);--stripe:rgba(255,255,255,.03);--hover:rgba(255,255,255,.06);
+  --accent:#9999ff;--accent-strong:#7c7cff;--accent-soft:rgba(153,153,255,.16);
+  --blue:#0a84ff;--green:#30d158;--orange:#ff9f0a;--red:#ff453a;
+  --close:#ff5f57;--close-edge:#e0443e;--minimize:#febc2e;--minimize-edge:#dea123;--zoom:#28c840;--zoom-edge:#1aab29;
+  --font:-apple-system,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-display:-apple-system,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--window);color:var(--label);font:13px/1.4 var(--font);-webkit-font-smoothing:antialiased;user-select:none;overflow:hidden;cursor:default}
+button,input,select{font:inherit;color:inherit}
+.window{display:grid;grid-template-rows:auto auto 1fr auto;height:100%}
+
+.titlebar{display:flex;align-items:center;gap:14px;height:52px;padding:0 14px 0 20px;background:var(--toolbar);border-bottom:1px solid var(--toolbar-edge);box-shadow:inset 0 -1px 0 rgba(255,255,255,.04)}
+.lights{display:flex;gap:8px;flex:none}
+.light{width:12px;height:12px;border-radius:50%;border:.5px solid;padding:0;display:grid;place-items:center}
+.light svg{width:8px;height:8px;opacity:0;stroke:rgba(0,0,0,.6);stroke-width:1.4;stroke-linecap:round;fill:none}
+.lights:hover .light svg{opacity:1}
+.light.close{background:var(--close);border-color:var(--close-edge)}
+.light.minimize{background:var(--minimize);border-color:var(--minimize-edge)}
+.light.zoom{background:var(--zoom);border-color:var(--zoom-edge)}
+.inactive .light{background:#4a4a4a;border-color:#3d3d3d}
+.badge-icon{width:28px;height:28px;border-radius:7px;background:#12102a;border:1.5px solid var(--accent);display:grid;place-items:center;flex:none}
+.badge-icon svg{width:15px;height:15px;fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linejoin:round}
+.title{min-width:0;flex:1}
+.title b{display:block;font:600 15px/1.2 var(--font-display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title small{display:block;font-size:11px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.link-state{display:flex;align-items:center;gap:6px;color:var(--secondary);font-size:12px;white-space:nowrap}
+.link-state i{width:7px;height:7px;border-radius:50%;background:var(--tertiary)}
+.link-state.on i{background:var(--green)}
+
+.controls{display:flex;flex-direction:column;gap:10px;padding:12px 20px;background:#222;border-bottom:1px solid var(--separator)}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.field-label{font-size:12px;color:var(--secondary)}
+.search{flex:1;min-width:180px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--separator);background:var(--field);color:var(--label);outline:none}
+.search:focus,.newgame input:focus{border-color:var(--accent)}
+.dest{height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--separator);background:var(--field);color:var(--label);outline:none;max-width:240px}
+.toggle{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--secondary);cursor:pointer;white-space:nowrap}
+.toggle input{width:14px;height:14px;accent-color:var(--accent-strong);margin:0}
+.btn{height:28px;padding:0 12px;border-radius:6px;border:0;background:rgba(255,255,255,.14);box-shadow:inset 0 .5px 0 rgba(255,255,255,.18),0 .5px 1px rgba(0,0,0,.4);white-space:nowrap;cursor:pointer}
+.btn:hover:not(:disabled){background:rgba(255,255,255,.2)}
+.btn:active:not(:disabled){background:rgba(255,255,255,.25)}
+.btn.primary{background:linear-gradient(#7d7dff,#5a5ae6);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){filter:brightness(1.08)}
+.btn.subtle{background:transparent;box-shadow:none;color:var(--accent);padding:0 8px;height:24px;font-size:12px}
+.btn.subtle:hover:not(:disabled){background:var(--hover)}
+.btn.sm{height:24px;padding:0 9px;font-size:12px}
+.btn:disabled{opacity:.42;cursor:default}
+.newgame{display:none;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:linear-gradient(135deg,rgba(124,124,255,.16),rgba(18,16,42,.55));border:1px solid rgba(153,153,255,.32)}
+.newgame.show{display:flex}
+.newgame input{flex:1;min-width:170px;height:28px;padding:0 10px;border-radius:6px;border:1px solid rgba(153,153,255,.35);background:rgba(18,16,42,.75);color:var(--label);outline:none}
+
+.banner{display:none;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid rgba(153,153,255,.35);font-size:12px}
+.banner.show{display:flex}
+.banner.ok{background:rgba(48,209,88,.14);border-color:rgba(48,209,88,.35)}
+.banner.err{background:rgba(255,69,58,.15);border-color:rgba(255,69,58,.4)}
+.banner .msg{flex:1;min-width:0;word-break:break-word}
+
+.list-wrap{min-height:0;overflow:auto;padding:8px 14px 14px}
+.empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--secondary);padding:32px}
+.empty b{display:block;color:var(--label);font-size:14px;margin-bottom:4px}
+.project{margin-top:8px;border:1px solid var(--separator);border-radius:10px;background:var(--group);overflow:hidden}
+.project-head{display:grid;grid-template-columns:18px 22px 1fr auto;align-items:center;gap:8px;padding:9px 12px;background:rgba(255,255,255,.025);border-bottom:1px solid var(--separator)}
+.project.collapsed .project-head{border-bottom:0}
+.project.collapsed .clips{display:none}
+.caret{width:18px;height:18px;border:0;background:transparent;padding:0;display:grid;place-items:center;cursor:pointer;color:var(--secondary)}
+.caret svg{width:10px;height:10px;fill:currentColor;transition:transform .15s}
+.project.collapsed .caret svg{transform:rotate(-90deg)}
+.project-name{font-weight:600;font:600 13.5px/1.3 var(--font-display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.project-meta{font-size:11.5px;color:var(--secondary);white-space:nowrap}
+input[type=checkbox].pick{width:15px;height:15px;accent-color:var(--accent-strong);margin:0;cursor:pointer}
+.clip{display:grid;grid-template-columns:22px 144px 1fr auto;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid transparent}
+.clip:nth-child(even){background:var(--stripe)}
+.clip:hover{background:var(--hover)}
+.clip.selected{background:var(--accent-soft)}
+.clip.copied .clip-name{color:var(--secondary)}
+.thumb{width:144px;height:81px;border-radius:6px;overflow:hidden;background:#111 linear-gradient(110deg,#151515 30%,#1d1d1d 50%,#151515 70%);background-size:300% 100%;animation:shimmer 1.4s linear infinite;border:1px solid rgba(255,255,255,.06);padding:0;cursor:zoom-in;position:relative;display:grid;place-items:center}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .2s}
+.thumb.loaded{animation:none;background:#000}
+.thumb.loaded img{opacity:1}
+.thumb.failed{animation:none;background:#171717;cursor:default}
+.thumb .none{position:absolute;inset:0;display:none;place-items:center;text-align:center;font-size:11px;color:var(--tertiary);padding:6px;line-height:1.3}
+.thumb.failed .none{display:grid}
+@keyframes shimmer{from{background-position:100% 0}to{background-position:-100% 0}}
+.meta{min-width:0}
+.name-line{display:flex;align-items:center;gap:7px;min-width:0}
+.clip-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:11.5px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.badge{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;flex:none}
+.badge.ext{background:rgba(255,255,255,.1);color:var(--secondary);text-transform:uppercase}
+.badge.copied{background:rgba(48,209,88,.18);color:var(--green)}
+.size{font-size:12px;color:var(--secondary);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+.footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 20px;background:var(--toolbar);border-top:1px solid var(--separator);font-size:12px;color:var(--secondary)}
+.footer-left,.footer-right{display:flex;align-items:center;gap:10px}
+
+.lightbox{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.78);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:32px;cursor:zoom-out}
+.lightbox.show{display:flex}
+.lightbox img{max-width:100%;max-height:calc(100% - 40px);border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,.6);background:#000}
+.lightbox .caption{font-size:12.5px;color:var(--label);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.edge{position:fixed;z-index:99}
+.edge.l{left:0;top:6px;bottom:6px;width:5px;cursor:ew-resize}
+.edge.r{right:0;top:6px;bottom:6px;width:5px;cursor:ew-resize}
+.edge.t{top:0;left:6px;right:6px;height:5px;cursor:ns-resize}
+.edge.b{bottom:0;left:6px;right:6px;height:5px;cursor:ns-resize}
+</style>
+</head>
+<body>
+<div class="edge l" data-edge="left"></div><div class="edge r" data-edge="right"></div><div class="edge t" data-edge="top"></div><div class="edge b" data-edge="bottom"></div>
+<div class="window" id="app">
+  <header class="titlebar" id="titlebar">
+    <div class="lights">
+      <button class="light close" id="btnClose" title="Close"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></button>
+      <button class="light minimize" id="btnMin" title="Minimize"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></button>
+      <button class="light zoom" id="btnZoom" title="Maximize"><svg viewBox="0 0 8 8"><path d="M2 5.5V2h3.5M6 2.5V6H2.5"/></svg></button>
+    </div>
+    <div class="badge-icon"><svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="1.8"/><path d="M6.5 6v4l3.5-2z"/></svg></div>
+    <div class="title">
+      <b>Clip Library</b>
+      <small id="subtitle">Clips in AE Projects &#8250; Footage, filed by game in Edit CLips</small>
+    </div>
+    <div class="link-state" id="linkState"><i></i><span id="linkText">Disconnected</span></div>
+  </header>
+
+  <section class="controls">
+    <div class="row">
+      <span class="field-label">Game</span>
+      <select class="dest" id="game" title="Clips already in this game's folder are hidden"></select>
+      <label class="toggle" title="Also list clips already in the game folder"><input type="checkbox" id="showCopied"> Show copied</label>
+      <input class="search" id="search" type="text" placeholder="Search clips and projects&#8230;">
+      <select class="dest" id="format" title="Filter by format">
+        <option value="">All formats</option>
+        <option value="mp4">MP4</option>
+        <option value="mov">MOV</option>
+        <option value="webm">WebM</option>
+        <option value="other">Other</option>
+      </select>
+      <button class="btn" id="btnRefresh">Refresh</button>
+    </div>
+    <div class="newgame" id="newGame">
+      <span class="field-label">New game folder</span>
+      <input id="newGameName" type="text" maxlength="80" placeholder="Game name (e.g. Apex Legends)&#8230;">
+      <button class="btn primary" id="btnCreateGame">Create</button>
+      <button class="btn" id="btnCancelGame">Cancel</button>
+    </div>
+    <div class="banner" id="banner"><div class="msg" id="bannerMsg"></div></div>
+  </section>
+
+  <main class="list-wrap" id="listWrap"></main>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <span id="summary">Ready</span>
+      <button class="btn subtle" id="btnSelectAll">Select all shown</button>
+      <button class="btn subtle" id="btnClear" style="display:none">Clear selection</button>
+    </div>
+    <div class="footer-right">
+      <button class="btn" id="btnOpenGame">Open Game Folder</button>
+      <button class="btn primary" id="btnCopy" disabled>Copy to Game</button>
+    </div>
+  </footer>
+</div>
+<div class="lightbox" id="lightbox"><img id="lightImg" alt=""><div class="caption" id="lightCaption"></div></div>
+
+<script>
+const post = (msg) => window.chrome.webview.postMessage(msg);
+const $ = (id) => document.getElementById(id);
+const NEW_GAME = '__mac-lan-new-game__';
+let state = { connected: false, macName: '', scanning: false, busy: false, game: '', games: [], vlc: true, banner: null };
+let library = { version: 0, game: '', projects: [] };
+let selected = new Set();
+let collapsed = new Set();
+let query = '', format = '', showCopied = false;
+let renderedKey = '';
+
+$('btnClose').onclick = () => post({ type: 'window-close' });
+$('btnMin').onclick = () => post({ type: 'window-minimize' });
+$('btnZoom').onclick = () => post({ type: 'window-zoom' });
+$('titlebar').addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('button')) post({ type: 'window-drag' }); });
+$('titlebar').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) post({ type: 'window-zoom' }); });
+document.querySelectorAll('.edge').forEach((el) => el.addEventListener('mousedown', (e) => { if (e.button === 0) post({ type: 'window-resize', name: el.dataset.edge }); }));
+
+$('search').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); renderList(); });
+$('format').addEventListener('change', (e) => { format = e.target.value; renderList(); });
+$('showCopied').addEventListener('change', (e) => { showCopied = e.target.checked; renderList(); });
+$('btnRefresh').onclick = () => post({ type: 'refresh' });
+$('game').addEventListener('change', (e) => {
+  if (e.target.value === NEW_GAME) { showNewGame(true); e.target.value = state.game || ''; return; }
+  selected.clear();
+  post({ type: 'game', game: e.target.value });
+});
+function showNewGame(on) {
+  $('newGame').classList.toggle('show', on);
+  if (on) { $('newGameName').value = ''; $('newGameName').focus(); }
+}
+$('btnCancelGame').onclick = () => showNewGame(false);
+$('btnCreateGame').onclick = () => {
+  const name = $('newGameName').value.trim();
+  if (!name) return;
+  post({ type: 'create-game', name });
+  showNewGame(false);
+};
+$('newGameName').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('btnCreateGame').click();
+  if (e.key === 'Escape') showNewGame(false);
+});
+$('btnOpenGame').onclick = () => post({ type: 'reveal-game' });
+$('btnCopy').onclick = () => {
+  const paths = [...selected];
+  if (paths.length && state.game) post({ type: 'copy', paths });
+};
+$('btnSelectAll').onclick = () => {
+  for (const p of visibleProjects()) for (const c of p.clips) if (!c.copied) selected.add(c.path);
+  syncSelection();
+};
+$('btnClear').onclick = () => { selected.clear(); syncSelection(); };
+$('lightbox').onclick = () => { $('lightbox').classList.remove('show'); $('lightImg').removeAttribute('src'); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('lightbox').classList.contains('show')) $('lightbox').click(); });
+
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+function fmtDate(ms) {
+  if (!ms || ms < 0) return '';
+  const d = new Date(ms);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+function matchesFormat(c) {
+  if (!format) return true;
+  if (format === 'other') return !['mp4', 'mov', 'webm'].includes(c.ext);
+  return c.ext === format;
+}
+function clipVisible(p, c) {
+  if (!showCopied && c.copied && state.game) return false;
+  if (!matchesFormat(c)) return false;
+  if (!query) return true;
+  return c.name.toLowerCase().includes(query) || c.rel.toLowerCase().includes(query) || p.name.toLowerCase().includes(query);
+}
+function visibleProjects() {
+  return (library.projects || []).map((p) => ({ ...p, clips: p.clips.filter((c) => clipVisible(p, c)) })).filter((p) => p.clips.length > 0);
+}
+
+function renderControls() {
+  $('linkState').className = 'link-state' + (state.connected ? ' on' : '');
+  $('linkText').textContent = state.connected ? (state.macName || 'Mac connected') : 'Mac disconnected';
+  const gameSel = $('game');
+  const names = [...(state.games || [])];
+  if (state.game && !names.includes(state.game)) names.push(state.game);
+  const options = ['<option value="">Choose a game&#8230;</option>']
+    .concat(names.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`))
+    .concat([`<option value="${NEW_GAME}">New game&#8230;</option>`]);
+  const html = options.join('');
+  if (gameSel.dataset.html !== html) { gameSel.innerHTML = html; gameSel.dataset.html = html; }
+  gameSel.value = state.game || '';
+  gameSel.disabled = !state.connected || state.busy;
+  $('btnRefresh').disabled = !state.connected || state.scanning;
+  $('btnOpenGame').disabled = !state.connected;
+  $('btnOpenGame').textContent = state.game ? 'Open Game Folder' : 'Open Edit CLips';
+  $('btnCreateGame').disabled = !state.connected || state.busy;
+  const b = state.banner;
+  if (b && b.text) {
+    $('banner').className = 'banner show' + (b.kind === 'ok' ? ' ok' : b.kind === 'err' ? ' err' : '');
+    $('bannerMsg').textContent = b.text;
+  } else {
+    $('banner').className = 'banner';
+  }
+  syncSelection();
+}
+
+function syncSelection() {
+  const all = new Map();
+  for (const p of library.projects || []) for (const c of p.clips) all.set(c.path, c);
+  for (const path of [...selected]) { const c = all.get(path); if (!c || c.copied) selected.delete(path); }
+  let bytes = 0;
+  for (const path of selected) bytes += all.get(path)?.bytes || 0;
+  document.querySelectorAll('.clip').forEach((row) => {
+    const on = selected.has(row.dataset.path);
+    row.classList.toggle('selected', on);
+    const box = row.querySelector('input.pick');
+    if (box) box.checked = on;
+  });
+  document.querySelectorAll('.project').forEach((group) => {
+    const boxes = [...group.querySelectorAll('.clip:not(.copied)')].map((r) => r.dataset.path);
+    const box = group.querySelector('.project-head input.pick');
+    if (!box) return;
+    const count = boxes.filter((p) => selected.has(p)).length;
+    box.checked = boxes.length > 0 && count === boxes.length;
+    box.indeterminate = count > 0 && count < boxes.length;
+    box.disabled = boxes.length === 0 || state.busy;
+  });
+  const n = selected.size;
+  const copy = $('btnCopy');
+  copy.disabled = !state.connected || state.busy || n === 0 || !state.game;
+  copy.textContent = !state.game ? 'Choose a game to copy' : n > 0 ? `Copy ${n} to ${state.game}` : `Copy to ${state.game}`;
+  $('btnClear').style.display = n > 0 ? '' : 'none';
+  const shown = visibleProjects().reduce((s, p) => s + p.clips.length, 0);
+  const copied = (library.projects || []).reduce((s, p) => s + p.clips.filter((c) => c.copied).length, 0);
+  $('summary').textContent = state.scanning
+    ? 'Scanning AE Projects on your Mac\u2026'
+    : `${shown} clip${shown === 1 ? '' : 's'} shown` + (state.game && copied ? ` \u00b7 ${copied} already in ${state.game}` : '') + (n ? ` \u00b7 ${n} selected (${fmtSize(bytes)})` : '');
+}
+
+function renderList() {
+  const wrap = $('listWrap');
+  const key = [library.version, query, format, showCopied, state.connected, state.scanning && !library.version].join('|');
+  if (key === renderedKey) { syncSelection(); return; }
+  renderedKey = key;
+  if (!state.connected && !library.version) {
+    wrap.innerHTML = '<div class="empty"><div><b>Connect to your MacBook first</b>The clip library lists the videos in Desktop/AE Projects on your Mac.</div></div>';
+    syncSelection();
+    return;
+  }
+  if (!library.version) {
+    wrap.innerHTML = '<div class="empty"><div><b>Scanning AE Projects&#8230;</b>Looking for videos in each project\u2019s Footage folder.</div></div>';
+    syncSelection();
+    return;
+  }
+  const projects = visibleProjects();
+  if (projects.length === 0) {
+    const none = (library.projects || []).length === 0;
+    wrap.innerHTML = none
+      ? '<div class="empty"><div><b>No clips found</b>Put videos in a Footage folder inside Desktop/AE Projects/&lt;Project&gt; on your Mac, then click Refresh.</div></div>'
+      : (!showCopied && state.game && !query && !format
+        ? `<div class="empty"><div><b>Every clip is already in ${esc(state.game)}</b>Turn on Show copied to see them.</div></div>`
+        : '<div class="empty"><div><b>No clips match</b>Change the search or format filter.</div></div>');
+    syncSelection();
+    return;
+  }
+  wrap.innerHTML = projects.map((p) => {
+    const total = (library.projects.find((x) => x.name === p.name) || p).clips;
+    const copiedCount = total.filter((c) => c.copied).length;
+    const meta = `${total.length} clip${total.length === 1 ? '' : 's'}` + (state.game && copiedCount ? ` \u00b7 ${copiedCount} in ${esc(state.game)}` : '');
+    return `<section class="project${collapsed.has(p.name) ? ' collapsed' : ''}" data-project="${esc(p.name)}">
+      <div class="project-head">
+        <button class="caret" title="Collapse"><svg viewBox="0 0 10 10"><path d="M1 3h8L5 8z"/></svg></button>
+        <input type="checkbox" class="pick" title="Select every clip in ${esc(p.name)}">
+        <span class="project-name" title="${esc(p.name)}">${esc(p.name)}</span>
+        <span class="project-meta">${meta}</span>
+      </div>
+      <div class="clips">${p.clips.map((c) => clipRow(c)).join('')}</div>
+    </section>`;
+  }).join('');
+  wrap.querySelectorAll('.project').forEach((group) => {
+    const name = group.dataset.project;
+    group.querySelector('.caret').onclick = () => {
+      if (collapsed.has(name)) collapsed.delete(name); else collapsed.add(name);
+      group.classList.toggle('collapsed');
+    };
+    group.querySelector('.project-head input.pick').addEventListener('change', (e) => {
+      group.querySelectorAll('.clip:not(.copied)').forEach((row) => { if (e.target.checked) selected.add(row.dataset.path); else selected.delete(row.dataset.path); });
+      syncSelection();
+    });
+  });
+  wrap.querySelectorAll('.clip').forEach((row) => {
+    const path = row.dataset.path;
+    const box = row.querySelector('input.pick');
+    if (box) box.addEventListener('change', (e) => { if (e.target.checked) selected.add(path); else selected.delete(path); syncSelection(); });
+    row.addEventListener('click', (e) => {
+      if (row.classList.contains('copied') || e.target.closest('input') || e.target.closest('.thumb')) return;
+      if (selected.has(path)) selected.delete(path); else selected.add(path);
+      syncSelection();
+    });
+    const thumb = row.querySelector('.thumb');
+    const img = thumb.querySelector('img');
+    img.addEventListener('load', () => thumb.classList.add('loaded'));
+    img.addEventListener('error', () => { thumb.classList.add('failed'); img.remove(); });
+    thumb.addEventListener('click', () => {
+      if (!thumb.classList.contains('loaded')) return;
+      $('lightImg').src = `https://maclan-thumbs.local/${row.dataset.id}?w=1280`;
+      $('lightCaption').textContent = row.dataset.rel;
+      $('lightbox').classList.add('show');
+    });
+  });
+  syncSelection();
+}
+
+function clipRow(c) {
+  const noPreview = !state.vlc && !['mp4', 'mov', 'm4v'].includes(c.ext) ? 'No preview. Install VLC to see WebM and MKV frames.' : 'No preview';
+  return `<div class="clip${c.copied ? ' copied' : ''}" data-path="${esc(c.path)}" data-id="${esc(c.id)}" data-rel="${esc(c.rel)}">
+    ${c.copied ? '<span></span>' : '<input type="checkbox" class="pick">'}
+    <button class="thumb" title="Click to enlarge"><img loading="lazy" decoding="async" alt="" src="https://maclan-thumbs.local/${esc(c.id)}?w=320"><span class="none">${esc(noPreview)}</span></button>
+    <div class="meta">
+      <div class="name-line"><span class="clip-name" title="${esc(c.path)}">${esc(c.name)}</span><span class="badge ext">${esc(c.ext)}</span>${c.copied ? `<span class="badge copied">In ${esc(state.game)}</span>` : ''}</div>
+      <div class="sub">${esc(c.rel.includes('/') ? 'Footage/' + c.rel.slice(0, c.rel.lastIndexOf('/')) : 'Footage')} \u00b7 ${fmtDate(c.modified)}</div>
+    </div>
+    <span class="size">${fmtSize(c.bytes)}</span>
+  </div>`;
+}
+
+window.chrome.webview.addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m) return;
+  if (m.type === 'window') { document.body.classList.toggle('inactive', !m.active); return; }
+  if (m.type === 'state') {
+    const gameChanged = m.game !== state.game;
+    state = m;
+    renderControls();
+    if (gameChanged) renderedKey = '';
+    renderList();
+    return;
+  }
+  if (m.type === 'library') {
+    library = m;
+    renderedKey = '';
+    renderList();
+  }
+});
+
+post({ type: 'ready' });
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ internal sealed class FileTransferClient
             throw new ArgumentException("The paired Mac did not provide a valid transfer connection.");
         this.target=target;
     }
-    public async Task<TransferReceipt> SendAsync(FileTransferPackage package,IProgress<TransferProgress>? progress,CancellationToken cancellationToken,bool reveal=false,string? action=null)
+    public async Task<TransferReceipt> SendAsync(FileTransferPackage package,IProgress<TransferProgress>? progress,CancellationToken cancellationToken,bool reveal=false,string? action=null,string? game=null,string? batch=null)
     {
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken,target.SessionEnded);
         using var handler=new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,AutomaticDecompression=DecompressionMethods.None};
@@ -38,6 +38,12 @@ internal sealed class FileTransferClient
         // Asks the Mac to hand off to After Effects or show the saved item in Finder. Older Mac apps ignore unknown headers.
         if(!string.IsNullOrEmpty(action))request.Headers.Add("X-MacDow-Action",action);
         else if(reveal)request.Headers.Add("X-MacDow-Reveal","1");
+        // The game folder in Desktop/Edit CLips the clips are also copied to, and the drop they belong to.
+        if(!string.IsNullOrEmpty(action)&&!string.IsNullOrWhiteSpace(game))
+        {
+            request.Headers.Add("X-MacDow-Game",ClipGames.Encode(game.Trim()));
+            if(!string.IsNullOrEmpty(batch))request.Headers.Add("X-MacDow-Batch",batch);
+        }
         using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,linked.Token);
         if(response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.TooManyRequests)throw new TransferBusyException("Your Mac is already receiving a transfer. Wait for it to finish, then retry.");
         if(!response.IsSuccessStatusCode)

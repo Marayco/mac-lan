@@ -11,6 +11,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import CoreAudio
 import IOKit
+import AVFoundation
 
 // The MacBook's speakers stay silent while Windows plays the stream. The previous mute state
 // is restored on every normal exit path, including SIGTERM.
@@ -923,7 +924,40 @@ final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
+// Clip library thumbnails: one JPEG frame about a third of the way into a video
+// (at most 2 s in), or its first frame. Reads only the named file; never captures,
+// posts input or asks for permissions.
+final class ThumbnailBox: @unchecked Sendable { var image: CGImage? }
+func writeVideoThumbnail(_ input: String, _ output: String, _ requestedWidth: Int) -> Int32 {
+    let width = max(64, min(requestedWidth, 1920))
+    let asset = AVURLAsset(url: URL(fileURLWithPath: input))
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: width, height: width)
+    let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+    generator.requestedTimeToleranceBefore = tolerance
+    generator.requestedTimeToleranceAfter = tolerance
+    let box = ThumbnailBox()
+    let done = DispatchSemaphore(value: 0)
+    asset.loadValuesAsynchronously(forKeys: ["duration"]) {
+        let seconds = asset.duration.seconds
+        let at = seconds.isFinite && seconds > 0 ? min(seconds / 3, 2) : 1
+        for time in [CMTime(seconds: at, preferredTimescale: 600), .zero] {
+            if let frame = try? generator.copyCGImage(at: time, actualTime: nil) { box.image = frame; break }
+        }
+        done.signal()
+    }
+    if done.wait(timeout: .now() + 20) == .timedOut { return 3 }
+    guard let image = box.image,
+          let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: output) as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return 4 }
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+    return CGImageDestinationFinalize(destination) ? 0 : 5
+}
+
 signal(SIGPIPE,SIG_IGN)
+if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--thumbnail" {
+    exit(writeVideoThumbnail(CommandLine.arguments[2], CommandLine.arguments[3], Int(CommandLine.arguments[4]) ?? 320))
+}
 atexit { restoreMacOutput() }
 signal(SIGTERM) { _ in restoreMacOutput(); exit(0) }
 let args=CommandLine.arguments

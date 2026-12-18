@@ -161,6 +161,13 @@ func (t *transferReceiver) serveHTTP(w http.ResponseWriter, r *http.Request, pee
 		transferError(w, http.StatusBadRequest, "Choose a file or folder with a valid name.")
 		return
 	}
+	// A game named by Windows for clips sent to After Effects (see clips.go).
+	game, gameOK := decodeHeaderText(r.Header.Get("X-MacDow-Game"), 256)
+	batch := r.Header.Get("X-MacDow-Batch")
+	if !gameOK || game != "" && (strings.TrimSpace(game) == "" || batch != "" && !validBatchID(batch)) {
+		transferError(w, http.StatusBadRequest, "Choose a valid game for these clips.")
+		return
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stopSession := context.AfterFunc(credential.ctx, cancel)
@@ -221,7 +228,12 @@ func (t *transferReceiver) serveHTTP(w http.ResponseWriter, r *http.Request, pee
 		return
 	}
 	if r.Header.Get("X-MacDow-Action") == transferActionAfterEffects {
-		queueAfterEffectsHandoff(filepath.Join(t.root, finalName), kind == "folder")
+		if game != "" {
+			clipBatchUpdate(batch, func(b *clipBatch) { b.Received++ })
+			queueGameClipHandoff(aeHandoffRequest{path: filepath.Join(t.root, finalName), folder: kind == "folder", game: game, batch: batch})
+		} else {
+			queueAfterEffectsHandoff(filepath.Join(t.root, finalName), kind == "folder")
+		}
 	} else if r.Header.Get("X-MacDow-Reveal") == "1" {
 		revealInFinder(filepath.Join(t.root, finalName))
 	}

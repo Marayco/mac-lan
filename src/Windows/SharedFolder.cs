@@ -23,6 +23,9 @@ internal sealed class SharedJob(int id,SharedJobKind kind,string name,bool folde
     // without creating a duplicate local copy in Windows Desktop\mac-lan.
     public string? Action {get;init;}
     public bool SkipLocalCopy {get;init;}
+    // Game folder in Desktop/Edit CLips on the Mac that the clips of this drop are also copied to.
+    public string? Game {get;init;}
+    public string? Batch {get;init;}
     public bool Failed {get;set;}
     public bool Running {get;set;}
     public string Text {get;set;}="";
@@ -64,6 +67,11 @@ internal sealed class SharedFolder : IDisposable
     public bool SendToMenu {get;private set;}=true;
     // The Files window floats above other windows unless the user unpins it.
     public bool KeepOnTop {get;private set;}=true;
+    // The game chosen last for clips, offered first next time, and the Mac's game
+    // folders as last seen, so the question can be asked before the Mac answers.
+    public string? LastGame {get;private set;}
+    public IReadOnlyList<ClipGameInfo> KnownGames {get;private set;}=Array.Empty<ClipGameInfo>();
+    internal TransferTarget? Target=>target;
     public IReadOnlyList<SharedItem> MacItems {get;private set;}=Array.Empty<SharedItem>();
     public IReadOnlyList<SharedItem> PcItems {get;private set;}=Array.Empty<SharedItem>();
     public IReadOnlyList<SharedJob> Jobs=>jobs;
@@ -122,8 +130,15 @@ internal sealed class SharedFolder : IDisposable
             if(root.TryGetProperty("revealOnSend",out var reveal)&&reveal.ValueKind is JsonValueKind.True or JsonValueKind.False)RevealOnSend=reveal.GetBoolean();
             if(root.TryGetProperty("sendToMenu",out var menu)&&menu.ValueKind is JsonValueKind.True or JsonValueKind.False)SendToMenu=menu.GetBoolean();
             if(root.TryGetProperty("keepOnTop",out var top)&&top.ValueKind is JsonValueKind.True or JsonValueKind.False)KeepOnTop=top.GetBoolean();
+            if(root.TryGetProperty("lastGame",out var last)&&last.ValueKind==JsonValueKind.String&&last.GetString() is {Length:>0 and <=256} game)LastGame=game;
+            if(root.TryGetProperty("games",out var games)&&games.ValueKind==JsonValueKind.Array)
+            {
+                var known=new List<ClipGameInfo>();
+                foreach(var g in games.EnumerateArray())try{known.Add(ClipGames.ParseGame(g));}catch(InvalidDataException){}
+                KnownGames=known;
+            }
         }
-        catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException){}
     }
     void Save()
     {
@@ -131,7 +146,8 @@ internal sealed class SharedFolder : IDisposable
         {
             Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
             string temporary=statePath+"."+Guid.NewGuid().ToString("N")+".tmp";
-            File.WriteAllBytes(temporary,JsonSerializer.SerializeToUtf8Bytes(new{mac=memory.Mac.Order(),pc=memory.Pc.Order(),revealOnSend=RevealOnSend,sendToMenu=SendToMenu,keepOnTop=KeepOnTop}));
+            File.WriteAllBytes(temporary,JsonSerializer.SerializeToUtf8Bytes(new{mac=memory.Mac.Order(),pc=memory.Pc.Order(),revealOnSend=RevealOnSend,sendToMenu=SendToMenu,keepOnTop=KeepOnTop,
+                lastGame=LastGame,games=KnownGames.Select(g=>new{name=g.Name,aliases=g.Aliases})}));
             File.Move(temporary,statePath,true);
         }
         catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
@@ -148,6 +164,8 @@ internal sealed class SharedFolder : IDisposable
     public void SetRevealOnSend(bool value){RevealOnSend=value;Save();Raise();}
     public void SetKeepOnTop(bool value){KeepOnTop=value;Save();}
     public void SetSendToMenu(bool value){SendToMenu=value;Save();SendToShortcut.Apply(value);Raise();}
+    public void SetLastGame(string? game){LastGame=string.IsNullOrWhiteSpace(game)?LastGame:game.Trim();Save();}
+    public void RememberGames(IReadOnlyList<ClipGameInfo> games){KnownGames=games;Save();}
 
     public void Attach(TransferTarget transfer,string? macName)
     {
@@ -172,9 +190,11 @@ internal sealed class SharedFolder : IDisposable
 
     // Direct handoff to After Effects (drop onto the MacBook tab or --ae shortcut):
     // uploads straight to the Mac without duplicating large footage on Windows Desktop.
-    public string? SendToAfterEffects(IEnumerable<string> paths)=>SendInternal(paths,action:"after-effects",skipLocalCopy:true);
+    // With a game, the drop is one batch: its videos are also copied to that game's folder.
+    public string? SendToAfterEffects(IEnumerable<string> paths,string? game=null)=>
+        SendInternal(paths,action:"after-effects",skipLocalCopy:true,game:string.IsNullOrWhiteSpace(game)?null:game.Trim(),batch:string.IsNullOrWhiteSpace(game)?null:ClipGames.NewBatchId());
 
-    string? SendInternal(IEnumerable<string> paths,string? action,bool skipLocalCopy)
+    string? SendInternal(IEnumerable<string> paths,string? action,bool skipLocalCopy,string? game=null,string? batch=null)
     {
         string? problem=null;int added=0;
         int insertAt=jobs.FindIndex(job=>job.Automatic&&!job.Running);if(insertAt<0)insertAt=jobs.Count;
@@ -187,7 +207,7 @@ internal sealed class SharedFolder : IDisposable
                 if((attributes&FileAttributes.ReparsePoint)!=0){problem="Shortcuts and linked folders can't be sent. Choose the original file instead.";continue;}
                 string name=Path.GetFileName(path);FileTransferPackage.ValidateName(name);
                 if(jobs.Any(job=>job.Source!=null&&string.Equals(job.Source,path,StringComparison.OrdinalIgnoreCase)&&!job.Failed))continue;
-                jobs.Insert(insertAt++,new SharedJob(++nextId,SharedJobKind.Send,name,(attributes&FileAttributes.Directory)!=0){Source=path,Action=action,SkipLocalCopy=skipLocalCopy,Text=Connected?"Waiting":"Waiting for your Mac"});
+                jobs.Insert(insertAt++,new SharedJob(++nextId,SharedJobKind.Send,name,(attributes&FileAttributes.Directory)!=0){Source=path,Action=action,SkipLocalCopy=skipLocalCopy,Game=game,Batch=batch,Text=Connected?"Waiting":"Waiting for your Mac"});
                 added++;
             }
             catch(Exception e)when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or NotSupportedException)
@@ -407,13 +427,23 @@ internal sealed class SharedFolder : IDisposable
         job.Text=job.Folder?"Packing folder":job.Action=="after-effects"?"Sending to After Effects":"Sending to your Mac";Raise();
         using var package=job.Folder?await FileTransferPackage.CreateFolderAsync(source,null,token):FileTransferPackage.CreateFile(source);
         job.Text=job.Action=="after-effects"?"Sending to After Effects":"Sending to your Mac";job.Total=package.Length;Raise();
-        var receipt=await new FileTransferClient(transfer).SendAsync(package,progress,token,reveal:job.Action==null&&RevealOnSend,action:job.Action);
+        var receipt=await new FileTransferClient(transfer).SendAsync(package,progress,token,reveal:job.Action==null&&RevealOnSend,action:job.Action,game:job.Game,batch:job.Batch);
         memory.Mac.Add(receipt.Name);
         if(job.SkipLocalCopy)
         {
             if(inside)memory.Pc.Add(job.Name);
             recent[receipt.Name]=("to-mac",DateTime.UtcNow);
-            if(job.Action=="after-effects")ShowBarBanner($"Sent {job.Name} to After Effects");
+            if(job.Action=="after-effects")ShowBarBanner(job.Game==null?$"Sent {job.Name} to After Effects":$"Sent {job.Name} to After Effects · copying clips to {job.Game}");
+            if(job.Batch!=null)
+            {
+                sentInBatch[job.Batch]=sentInBatch.GetValueOrDefault(job.Batch)+1;
+                // The last item of the drop: ask the Mac how copying into the game folder went.
+                if(!jobs.Any(j=>j!=job&&j.Batch==job.Batch&&!j.Failed))
+                {
+                    int sent=sentInBatch[job.Batch];sentInBatch.Remove(job.Batch);
+                    _=ReportClipBatchAsync(transfer,job.Batch,job.Game!,sent);
+                }
+            }
             return;
         }
         if(inside){memory.Pc.Add(job.Name);recent[job.Name]=("to-mac",DateTime.UtcNow);return;}
@@ -425,6 +455,81 @@ internal sealed class SharedFolder : IDisposable
         }
         // The Mac already has it; a failed local copy must not send it again on retry.
         catch(Exception e)when(e is IOException or UnauthorizedAccessException){Note($"{job.Name} is on your Mac, but it couldn't be copied into this PC's folder.");}
+    }
+
+    readonly Dictionary<string,int> sentInBatch=new(StringComparer.Ordinal);
+
+    // The Mac imports each clip, then copies it into the game folder. That can take a
+    // while for large files, so this waits up to ten minutes for the drop to finish there.
+    async Task ReportClipBatchAsync(TransferTarget transfer,string batch,string game,int sent)
+    {
+        try
+        {
+            using var client=new SharedFolderClient(transfer);
+            var deadline=DateTime.UtcNow.AddMinutes(10);
+            while(DateTime.UtcNow<deadline&&!transfer.SessionEnded.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2),transfer.SessionEnded);
+                var status=await client.BatchAsync(batch,CancellationToken.None);
+                if(!status.Known){ShowBarBanner($"Sent to After Effects, but your Mac did not report copying the clips to {game}.",10);return;}
+                if(status.Finished<Math.Min(sent,status.Received))continue;
+                var result=status.Result??new ClipCopyResult(game,0,0,0,Array.Empty<string>());
+                string summary=ClipGames.Summary(result);
+                if(result.Errors.Count>0){Note(summary+": "+result.Errors[0]);ShowBarBanner(summary,12);}
+                else ShowBarBanner(summary,8);
+                return;
+            }
+        }
+        catch(IOException e){ShowBarBanner(e.Message,10);}
+        catch(Exception e)when(e is HttpRequestException or OperationCanceledException){}
+    }
+
+    public async Task<(IReadOnlyList<ClipGameInfo>? Games,string? Error)> ListGamesAsync()
+    {
+        if(target is not TransferTarget transfer)return (null,"Connect to your Mac first.");
+        try
+        {
+            using var client=new SharedFolderClient(transfer);
+            var games=await client.ListGamesAsync(CancellationToken.None);
+            RememberGames(games);
+            return (games,null);
+        }
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (null,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<(ClipGameInfo? Game,bool Created,string? Error)> EnsureGameAsync(string name)
+    {
+        if(target is not TransferTarget transfer)return (null,false,"Connect to your Mac first.");
+        try{using var client=new SharedFolderClient(transfer);var (game,created)=await client.EnsureGameAsync(name,CancellationToken.None);return (game,created,null);}
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (null,false,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<(ClipLibraryScan? Scan,string? Error)> ClipLibraryAsync(string? game)
+    {
+        if(target is not TransferTarget transfer)return (null,"Connect to your Mac first.");
+        try
+        {
+            using var client=new SharedFolderClient(transfer);
+            var scan=await client.ClipLibraryAsync(game,CancellationToken.None);
+            RememberGames(scan.Games);
+            return (scan,null);
+        }
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (null,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<(ClipCopyResult? Result,string? Error)> CopyClipsAsync(string game,IReadOnlyList<string> paths)
+    {
+        if(target is not TransferTarget transfer)return (null,"Connect to your Mac first.");
+        try{using var client=new SharedFolderClient(transfer);return (await client.CopyClipsAsync(game,paths,CancellationToken.None),null);}
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (null,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<string?> RevealGameAsync(string? game)
+    {
+        if(target is not TransferTarget transfer)return "Connect to your Mac first.";
+        try{using var client=new SharedFolderClient(transfer);await client.RevealGameAsync(game,CancellationToken.None);return null;}
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.";}
     }
 
     public void Dispose(){disposed=true;Detach();}

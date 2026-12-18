@@ -41,6 +41,7 @@ internal sealed partial class MainWindow : Window
     bool appSized;
     FilesWindow? filesWindow;
     AfterEffectsProjectsWindow? aeProjectsWindow;
+    ClipLibraryWindow? clipLibraryWindow;
     // Desktop\mac-lan, kept in step with Desktop/mac-lan on the Mac while connected.
     readonly SharedFolder sharedFolder=new();
     // Runs commands on the Mac and accepts them from it; see RemoteAgent.
@@ -93,7 +94,7 @@ internal sealed partial class MainWindow : Window
         Glass.Apply(this);Content=root;
         automaticUpdater=new(UpdateProcess.Call,PrepareUpdateRestart,UpdateProcess.RememberApply,UpdateProcess.StartDetached,()=>{Disconnect();Quit();},UpdateSessionActive);
         updatesButton.Click+=(_,_)=>ShowUpdates();
-        tabBar=new TabBar(ShowDesktop,ShowRemote,ShowConnection,ShowUpdates,Quit,m=>SelectMonitor(m),updatesButton,RequestControl,Escape,UserDisconnect,()=>session?.IsReady==true&&CanControlVideo(),ShowFiles,ShowTerminal,filesDropped:DropToAfterEffects,createAfterEffectsShortcut:CreateAfterEffectsShortcut,bundleAfterEffectsProject:ShowAfterEffectsProjects);
+        tabBar=new TabBar(ShowDesktop,ShowRemote,ShowConnection,ShowUpdates,Quit,m=>SelectMonitor(m),updatesButton,RequestControl,Escape,UserDisconnect,()=>session?.IsReady==true&&CanControlVideo(),ShowFiles,ShowTerminal,filesDropped:DropToAfterEffects,createAfterEffectsShortcut:CreateAfterEffectsShortcut,bundleAfterEffectsProject:ShowAfterEffectsProjects,clipLibrary:ShowClipLibrary);
         remoteAgent.Prompt+=request=>Dispatcher.BeginInvoke(()=>AnswerRemotePrompt(request));
         remoteAgent.PromptWithdrawn+=id=>Dispatcher.BeginInvoke(()=>RemotePrompt.Withdraw(id));
         tabBar.AutoHideChanged+=()=>{if(remote)Position(false);};
@@ -174,7 +175,7 @@ internal sealed partial class MainWindow : Window
     void DropToAfterEffects(IReadOnlyList<string> paths)
     {
         if(closing||quitting||paths.Count==0)return;
-        sharedFolder.SendToAfterEffects(paths);
+        SendClipsToAfterEffects(paths);
         if(paired){connectionWindow?.Close();ShowRemote();}
         else{pendingAfterEffectsLaunch=true;if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac first so mac-lan can send these items to After Effects.";}else _=FindMac();}
     }
@@ -196,7 +197,7 @@ internal sealed partial class MainWindow : Window
             }
             return;
         }
-        sharedFolder.SendToAfterEffects(paths);
+        SendClipsToAfterEffects(paths);
         if(paired)
         {
             _=LaunchAfterEffectsOnMacAsync();
@@ -208,6 +209,37 @@ internal sealed partial class MainWindow : Window
         sharedFolder.ShowBarBanner("Connecting to your Mac for After Effects…",15);
         if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac once, then the After Effects shortcut will open After Effects right in mac-lan.";}
         else _=FindMac();
+    }
+    // Each drop that contains videos asks once which game they are from (or Skip), then
+    // sends them to After Effects as before. A drop that arrives while the question is
+    // open waits for its own question. The question is asked after the drop handler
+    // returns so Explorer is never held in its drag operation.
+    readonly Queue<IReadOnlyList<string>> pendingClipDrops=new();
+    bool askingGame;
+    void SendClipsToAfterEffects(IReadOnlyList<string> paths)
+    {
+        pendingClipDrops.Enqueue(paths.ToArray());
+        if(askingGame)return;
+        askingGame=true;
+        Dispatcher.BeginInvoke(()=>
+        {
+            try
+            {
+                while(pendingClipDrops.Count>0&&!closing&&!quitting)
+                {
+                    var drop=pendingClipDrops.Dequeue();
+                    string? game=null;
+                    if(ClipGames.ContainsClips(drop))
+                    {
+                        game=GamePickerDialog.Ask(IsVisible?this:null,drop.Count,sharedFolder.KnownGames,sharedFolder.LastGame,sharedFolder.MacName,
+                            sharedFolder.Connected?async()=>(await sharedFolder.ListGamesAsync()).Games:null);
+                        if(game!=null)sharedFolder.SetLastGame(game);
+                    }
+                    sharedFolder.SendToAfterEffects(drop,game);
+                }
+            }
+            finally{askingGame=false;}
+        },DispatcherPriority.Background);
     }
     async Task LaunchAfterEffectsOnMacAsync()
     {
@@ -230,6 +262,17 @@ internal sealed partial class MainWindow : Window
         if(IsVisible)window.Owner=this;
         aeProjectsWindow=window;
         window.Closed+=(_,_)=>{if(ReferenceEquals(aeProjectsWindow,window))aeProjectsWindow=null;};
+        window.Show();window.Activate();
+    }
+    void ShowClipLibrary()
+    {
+        if(closing||quitting)return;
+        gate.Disarm("files-open");SendLease();
+        if(clipLibraryWindow!=null){if(clipLibraryWindow.WindowState==WindowState.Minimized)clipLibraryWindow.WindowState=WindowState.Normal;clipLibraryWindow.Activate();return;}
+        var window=new ClipLibraryWindow(sharedFolder,()=>{if(paired){connectionWindow?.Close();ShowRemote();}});
+        if(IsVisible)window.Owner=this;
+        clipLibraryWindow=window;
+        window.Closed+=(_,_)=>{if(ReferenceEquals(clipLibraryWindow,window))clipLibraryWindow=null;};
         window.Show();window.Activate();
     }
     void ShowTerminal()
@@ -762,7 +805,7 @@ internal sealed partial class MainWindow : Window
     // mac-lan restarts as just the bar and reconnects to the remembered Mac by itself.
     bool UpdateSessionActive()
     {
-        bool inUse=IsVisible||appWindow!=null||connectionWindow!=null||terminalWindow is {IsVisible:true}||filesWindow is {IsVisible:true}||aeProjectsWindow is {IsVisible:true};
+        bool inUse=IsVisible||appWindow!=null||connectionWindow!=null||terminalWindow is {IsVisible:true}||filesWindow is {IsVisible:true}||aeProjectsWindow is {IsVisible:true}||clipLibraryWindow is {IsVisible:true};
         return remoteAgent.State.Busy||connecting||Reconnecting||gate.CanRoute||filesWindow?.IsBusy==true||sharedFolder.IsBusy||inUse&&(session?.IsReady==true||session?.IsStarting==true);
     }
     async Task CheckUpdates()

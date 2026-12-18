@@ -63,6 +63,9 @@ var (
 type aeHandoffRequest struct {
 	path   string
 	folder bool
+	// game, when set, also copies the transfer's videos into Desktop/Edit CLips/<game>/.
+	game  string
+	batch string
 }
 
 type aeProjectManifest struct {
@@ -867,24 +870,31 @@ func openProjectInSingleAfterEffects(appPath, projectPath string, closeCurrent b
 }
 
 func handoffToAfterEffects(path string, isFolder bool) bool {
+	_, ok := handoffToAfterEffectsPath(path, isFolder)
+	return ok
+}
+
+// handoffToAfterEffectsPath also returns where the item is afterwards: moved into
+// the open project's Footage folder, wrapped in its own project folder, or unchanged.
+func handoffToAfterEffectsPath(path string, isFolder bool) (string, bool) {
 	appPath := findAfterEffectsApp(aeApplicationsRoot)
 	if appPath == "" {
 		revealInFinder(path)
-		return false
+		return path, false
 	}
 	if !isFolder && isAfterEffectsProject(path) {
 		projectPath := wrapProjectInFolder(path)
 		if openProjectInSingleAfterEffects(appPath, projectPath, false) == nil {
-			return true
+			return projectPath, true
 		}
 		revealInFinder(projectPath)
-		return false
+		return projectPath, false
 	}
 	wasRunning := afterEffectsRunning()
 	if !wasRunning {
 		if launchAfterEffects(appPath) != nil {
 			revealInFinder(path)
-			return false
+			return path, false
 		}
 		waitForAfterEffectsProcess(15 * time.Second)
 	}
@@ -898,12 +908,12 @@ func handoffToAfterEffects(path string, isFolder bool) bool {
 	files, folderName := collectImportableFiles(path, isFolder)
 	if len(files) == 0 {
 		revealInFinder(path)
-		return false
+		return path, false
 	}
 	extendScript, err := buildAfterEffectsImportScript(files, folderName)
 	if err != nil {
 		revealInFinder(path)
-		return false
+		return path, false
 	}
 	attempts := 1
 	if !wasRunning {
@@ -918,11 +928,11 @@ func handoffToAfterEffects(path string, isFolder bool) bool {
 		}
 		if runAfterEffectsScript(appPath, extendScript) == nil {
 			dismissAfterEffectsHomeWindow()
-			return true
+			return path, true
 		}
 	}
 	revealInFinder(path)
-	return false
+	return path, false
 }
 
 func aeUserHome() string {
@@ -1413,18 +1423,35 @@ func createNewAfterEffectsProject(defaultRoot, requestedName string, closeCurren
 // queueAfterEffectsHandoff runs After Effects imports serially in the background
 // so multi-file drops finish uploading quickly and never overlap AppleScript calls.
 var queueAfterEffectsHandoff = func(path string, isFolder bool) {
+	enqueueAfterEffects(aeHandoffRequest{path: path, folder: isFolder})
+}
+
+// queueGameClipHandoff is the same handoff for a transfer that also names a game.
+var queueGameClipHandoff = func(req aeHandoffRequest) { enqueueAfterEffects(req) }
+
+func enqueueAfterEffects(req aeHandoffRequest) {
 	aeQueueOnce.Do(func() {
 		aeQueue = make(chan aeHandoffRequest, 64)
 		go func() {
 			for req := range aeQueue {
-				handoffToAfterEffects(req.path, req.folder)
+				runAfterEffectsRequest(req)
 			}
 		}()
 	})
 	select {
-	case aeQueue <- aeHandoffRequest{path: path, folder: isFolder}:
+	case aeQueue <- req:
 	default:
-		go handoffToAfterEffects(path, isFolder)
+		go runAfterEffectsRequest(req)
+	}
+}
+
+// runAfterEffectsRequest imports the item first, then copies its videos into the
+// chosen game folder from wherever the import left them, so the project keeps
+// referring to its own Footage copy.
+func runAfterEffectsRequest(req aeHandoffRequest) {
+	final, _ := handoffToAfterEffectsPath(req.path, req.folder)
+	if req.game != "" {
+		organizeTransferredClips(final, req.game, req.batch)
 	}
 }
 

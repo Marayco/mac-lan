@@ -60,7 +60,7 @@ internal sealed class TabBar : Window,IDisposable
     bool registered,positioning,queued,disposed,draggingFiles;
     string? monitor;
     HwndSource? source;
-    public TabBar(Action windows,Action macbook,Action setup,Action updates,Action quit,Action<MonitorArea> selectMonitor,Button updateButton,Action? controlMac=null,Action? release=null,Action? disconnect=null,Func<bool>? canControl=null,Action? files=null,Action? terminal=null,BarPreferencesStore? barPreferences=null,Action<IReadOnlyList<string>>? filesDropped=null,Action? createAfterEffectsShortcut=null,Action? bundleAfterEffectsProject=null)
+    public TabBar(Action windows,Action macbook,Action setup,Action updates,Action quit,Action<MonitorArea> selectMonitor,Button updateButton,Action? controlMac=null,Action? release=null,Action? disconnect=null,Func<bool>? canControl=null,Action? files=null,Action? terminal=null,BarPreferencesStore? barPreferences=null,Action<IReadOnlyList<string>>? filesDropped=null,Action? createAfterEffectsShortcut=null,Action? bundleAfterEffectsProject=null,Action? clipLibrary=null)
     {
         preferences=barPreferences??BarPreferencesStore.CurrentUser();
         autoHide=new(preferences.LoadAutoHide());MatchDisplay=preferences.LoadMatchDisplay();insecureAutoApprove=preferences.LoadInsecureAutoApprove();
@@ -101,7 +101,7 @@ internal sealed class TabBar : Window,IDisposable
         matchToggle=new MenuItem{IsCheckable=true,IsChecked=MatchDisplay,ToolTip="While you view it, your Mac's desktop takes the shape of this display, so the picture fills the screen with no bars and no stretching. The Mac's own screen shows the same desktop and returns to normal when you stop."};UpdateMatchLabel();
         matchToggle.Click+=(_,_)=>SetMatchDisplay(matchToggle.IsChecked);
         barMenu.Items.Add(matchToggle);barMenu.Items.Add(autoHideToggle);
-        if(bundleAfterEffectsProject!=null||createAfterEffectsShortcut!=null)
+        if(bundleAfterEffectsProject!=null||createAfterEffectsShortcut!=null||clipLibrary!=null)
         {
             barMenu.Items.Add(new Separator());
             if(bundleAfterEffectsProject!=null)
@@ -109,6 +109,12 @@ internal sealed class TabBar : Window,IDisposable
                 var bundleItem=MenuAction("After Effects projects (package)…",bundleAfterEffectsProject);
                 bundleItem.ToolTip="Scan your MacBook for .aep projects, open them in After Effects, or package their clips + project files together for Google Drive.";
                 barMenu.Items.Add(bundleItem);
+            }
+            if(clipLibrary!=null)
+            {
+                var clipItem=MenuAction("Clip library…",clipLibrary);
+                clipItem.ToolTip="Browse the clips in your MacBook's AE Projects with thumbnails and copy them into Edit CLips by game.";
+                barMenu.Items.Add(clipItem);
             }
             if(createAfterEffectsShortcut!=null)
             {

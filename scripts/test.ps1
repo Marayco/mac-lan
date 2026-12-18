@@ -35,6 +35,8 @@ node tests/viewer-audio.test.mjs
 if($LASTEXITCODE){throw 'Viewer sound tests failed'}
 node tests/viewer-dom.test.mjs
 if($LASTEXITCODE){throw 'Viewer DOM tests failed'}
+node tests/clip-library-dom.test.mjs
+if($LASTEXITCODE){throw 'Clip library page tests failed'}
 node tests/viewer-codec.test.mjs
 if($LASTEXITCODE){throw 'Real H264 viewer checks failed'}
 go test -C host -p 1 ./...

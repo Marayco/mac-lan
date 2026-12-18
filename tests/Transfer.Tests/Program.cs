@@ -11,6 +11,7 @@ using MacDow.Windows;
 
 await ReceiveChecks.Run();
 SharedFolderChecks.Run();
+ClipChecks.Run();
 
 int checks=0;
 void Check(bool condition,string message){if(!condition)throw new Exception(message);checks++;Console.WriteLine("PASS "+message);}
@@ -42,6 +43,21 @@ try
         Check(progress.Values.Zip(progress.Values.Skip(1)).All(p=>p.First.Sent<=p.Second.Sent),"file transfer progress never moves backwards");
     }
     Check(File.Exists(file),"disposing a file package preserves the original clip");
+
+    using(var package=FileTransferPackage.CreateFile(file))
+    {
+        await using var peer=new TransferPeer();
+        await new FileTransferClient(peer.Target()).SendAsync(package,null,CancellationToken.None,action:"after-effects",game:"Black Ops II é",batch:"b0123456789abcdef");
+        var request=await peer.Request.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(request.Headers["X-MacDow-Action"]=="after-effects"&&DecodeName(request.Headers["X-MacDow-Game"])=="Black Ops II é"&&request.Headers["X-MacDow-Batch"]=="b0123456789abcdef","an After Effects transfer names its game folder and batch");
+    }
+    using(var package=FileTransferPackage.CreateFile(file))
+    {
+        await using var peer=new TransferPeer();
+        await new FileTransferClient(peer.Target()).SendAsync(package,null,CancellationToken.None,game:"csgo",batch:"b0123456789abcdef");
+        var request=await peer.Request.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!request.Headers.ContainsKey("X-MacDow-Game")&&!request.Headers.ContainsKey("X-MacDow-Batch"),"a plain transfer never files clips under a game");
+    }
 
     using(var package=FileTransferPackage.CreateFile(file))
     {

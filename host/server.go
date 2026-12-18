@@ -252,6 +252,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.transfers.serveAfterEffects(w, r, s.peerAllowed)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/app/clips/") && s.transfers != nil {
+		s.transfers.serveClips(w, r, s.peerAllowed)
+		return
+	}
 	if r.URL.Path == "/remote" && s.transfers != nil && s.remote != nil {
 		s.serveRemote(w, r)
 		return

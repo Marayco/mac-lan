@@ -6,6 +6,8 @@
     <Compile Include="../../src/Windows/FileTransferPackage.cs" Link="FileTransferPackage.cs"/>
     <Compile Include="../../src/Windows/FileTransferTarget.cs" Link="FileTransferTarget.cs"/>
     <Compile Include="../../src/Windows/SharedFolderClient.cs" Link="SharedFolderClient.cs"/>
+    <Compile Include="../../src/Windows/SharedFolderClient.Clips.cs" Link="SharedFolderClient.Clips.cs"/>
+    <Compile Include="../../src/Windows/ClipLibrary.cs" Link="ClipLibrary.cs"/>
     <ProjectReference Include="../../src/Core/Core.csproj"/>
   </ItemGroup>
 </Project>

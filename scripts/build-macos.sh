@@ -18,7 +18,7 @@ printf '\n' >> .cache/mac-app-build/main.swift
 cat native/MacDowHostApp.swift >> .cache/mac-app-build/main.swift
 "$compiler" -swift-version 5 -O -num-threads 2 -target arm64-apple-macos14.0 -sdk "$sdk" -module-cache-path "$module_cache" .cache/mac-app-build/main.swift -o .cache/mac-app-build/MacLanMenu -framework AppKit -framework Foundation -framework ApplicationServices -framework CoreGraphics
 .cache/mac-app-build/MacLanMenu --self-test
-"$compiler" -swift-version 5 -O -num-threads 2 -target arm64-apple-macos14.0 -sdk "$sdk" -module-cache-path "$module_cache" native/MacDowCapture.swift -o .cache/mac-app-build/MacDowCapture -framework ApplicationServices -framework Foundation -framework AppKit -framework ScreenCaptureKit -framework CoreGraphics -framework CoreMedia -framework CoreImage -framework VideoToolbox -framework ImageIO -framework UniformTypeIdentifiers
+"$compiler" -swift-version 5 -O -num-threads 2 -target arm64-apple-macos14.0 -sdk "$sdk" -module-cache-path "$module_cache" native/MacDowCapture.swift -o .cache/mac-app-build/MacDowCapture -framework ApplicationServices -framework Foundation -framework AppKit -framework ScreenCaptureKit -framework CoreGraphics -framework CoreMedia -framework CoreImage -framework VideoToolbox -framework ImageIO -framework UniformTypeIdentifiers -framework AVFoundation
 .cache/mac-app-build/MacDowCapture --self-test
 capture="$(gzip -c native/MacDowCapture.swift | base64 | tr -d '\n')"
 capture_hash="$(shasum -a 256 native/MacDowCapture.swift | awk '{print $1}')"

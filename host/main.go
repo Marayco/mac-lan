@@ -126,6 +126,8 @@ func main() {
 	if captureErr != nil {
 		fmt.Fprintln(os.Stderr, captureErr)
 		fmt.Fprintln(os.Stderr, "Video setup is unavailable. Pairing and file transfers can still be used; see the Mac diagnostic report for the build stage.")
+	} else {
+		clipThumbnailHelper = helper // also renders clip library thumbnails (--thumbnail)
 	}
 	if err = hostSession(helper, *addr, *gui, *noUpdateCheck, *terminalConsent, captureErr); err != nil {
 		fatal(err)

@@ -16,7 +16,7 @@ internal sealed record AfterEffectsScanResult(IReadOnlyList<AfterEffectsProjectI
 
 // Reads the Mac's Desktop/mac-lan folder over the paired, certificate-pinned transfer
 // connection. Requests carry top-level item names only, never paths.
-internal sealed class SharedFolderClient : IDisposable
+internal sealed partial class SharedFolderClient : IDisposable
 {
     readonly TransferTarget target;
     readonly HttpClient client;

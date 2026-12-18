@@ -184,7 +184,7 @@ func (b nativeBuilder) resolve(ctx context.Context, sibling string) (path string
 	// xcrun --find returns the toolchain binary, bypassing the /usr/bin shim.
 	// Supply the matching SDK explicitly instead of relying on an inherited SDKROOT.
 	args := []string{"-swift-version", "5", "-O", "-num-threads", "2", "-target", "arm64-apple-macos14.0", "-sdk", sdk, "-module-cache-path", moduleCache, sourcePath, "-o", temporaryHelper}
-	for _, framework := range []string{"ApplicationServices", "Foundation", "AppKit", "ScreenCaptureKit", "CoreGraphics", "CoreMedia", "CoreImage", "VideoToolbox", "ImageIO", "UniformTypeIdentifiers"} {
+	for _, framework := range []string{"ApplicationServices", "Foundation", "AppKit", "ScreenCaptureKit", "CoreGraphics", "CoreMedia", "CoreImage", "VideoToolbox", "ImageIO", "UniformTypeIdentifiers", "AVFoundation"} {
 		args = append(args, "-framework", framework)
 	}
 	env := []string{"CLANG_MODULE_CACHE_PATH=" + moduleCache, "SWIFT_MODULECACHE_PATH=" + moduleCache, "SDKROOT=" + sdk}
