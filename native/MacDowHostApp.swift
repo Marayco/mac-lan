@@ -115,6 +115,7 @@ final class HostApp: NSObject, NSApplicationDelegate, NetServiceDelegate, NSMenu
     var errorBuffer = Data()
     var lastHostError: String?
     var publisher: NetService?
+    var publishAttempts = 0
     var consent: NSWindow?
     var consentTimer: Timer?
     var stopTimer: Timer?
@@ -391,11 +392,9 @@ final class HostApp: NSObject, NSApplicationDelegate, NetServiceDelegate, NSMenu
                       fp.count == 64, fp.allSatisfy({ $0.isHexDigit }) else { stopSharing(); return }
                 fingerprint = fp; state.receive(.ready)
                 identityText = "Mac ID  \(identityCode(fp))"
-                publisher = NetService(domain:"local.",type:"_macdow._tcp.",name:Host.current().localizedName ?? "Mac",port:Int32(port))
-                publisher?.delegate = self
-                publisher?.setTXTRecord(NetService.data(fromTXTRecord:["v":Data("2".utf8),"fp":Data(fp.utf8),"ip":Data(ip.utf8)]))
-                publisher?.publish()
-                statusText = CGPreflightScreenCaptureAccess() ? "Ready. Connect from Windows; you approve pairing and viewing here." : "Ready for pairing and files. Allow Screen Recording below for video."
+                publishAttempts = 0
+                publish(port:port,fingerprint:fp,address:ip)
+                statusText = readyText()
                 menuBar.button?.setAccessibilityLabel("mac-lan: ready, approval required")
             case "consent": presentConsent(object)
             case "state": if wantsSharing && !state.quitting { statusText = hostMessage(line) ?? "Connection changed." }
@@ -530,8 +529,38 @@ final class HostApp: NSObject, NSApplicationDelegate, NetServiceDelegate, NSMenu
         refreshPermissions()
         if state.quitting { NSApp.reply(toApplicationShouldTerminate:true) }
     }
+    func readyText() -> String {
+        CGPreflightScreenCaptureAccess() ? "Ready. Connect from Windows; you approve pairing and viewing here." : "Ready for pairing and files. Allow Screen Recording below for video."
+    }
+    func publish(port:Int,fingerprint fp:String,address ip:String) {
+        publisher?.stop()
+        let service = NetService(domain:"local.",type:"_macdow._tcp.",name:Host.current().localizedName ?? "Mac",port:Int32(port))
+        service.delegate = self
+        service.setTXTRecord(NetService.data(fromTXTRecord:["v":Data("2".utf8),"fp":Data(fp.utf8),"ip":Data(ip.utf8)]))
+        publisher = service
+        service.publish()
+    }
+    // Publishing can fail while another copy of mac-lan still holds the name, for
+    // example during an install or restart. Try again for a while instead of staying
+    // undiscoverable until sharing is restarted by hand.
     func netService(_ sender:NetService,didNotPublish errorDict:[String:NSNumber]) {
+        guard sender === publisher else { return }
         statusText = "Local discovery is unavailable. Check that both computers use the same LAN and allow mac-lan Local Network access in System Settings, then restart sharing."
+        guard publishAttempts < 8, let txt = sender.txtRecordData() else { return }
+        publishAttempts += 1
+        let record = NetService.dictionary(fromTXTRecord:txt)
+        guard let fp = record["fp"].flatMap({ String(data:$0,encoding:.utf8) }),
+              let ip = record["ip"].flatMap({ String(data:$0,encoding:.utf8) }) else { return }
+        let port = sender.port
+        DispatchQueue.main.asyncAfter(deadline:.now() + Double(min(30, 2 * publishAttempts))) { [weak self] in
+            guard let self, sender === self.publisher, self.wantsSharing, !self.state.quitting else { return }
+            self.publish(port:port,fingerprint:fp,address:ip)
+        }
+    }
+    func netServiceDidPublish(_ sender:NetService) {
+        guard sender === publisher, publishAttempts > 0 else { return }
+        publishAttempts = 0
+        statusText = readyText()
     }
     @objc func checkUpdates() {
         if updater.stage?["canApply"] as? Bool == true {updater.present()} else {updater.check(manual:true)}
