@@ -175,9 +175,14 @@ internal sealed partial class MainWindow : Window
     void DropToAfterEffects(IReadOnlyList<string> paths)
     {
         if(closing||quitting||paths.Count==0)return;
-        SendClipsToAfterEffects(paths);
-        if(paired){connectionWindow?.Close();ShowRemote();}
-        else{pendingAfterEffectsLaunch=true;if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac first so mac-lan can send these items to After Effects.";}else _=FindMac();}
+        // The Mac view opens once the game question (if any) is answered, so typing
+        // in the question never goes to the Mac.
+        SendClipsToAfterEffects(paths,()=>
+        {
+            if(closing||quitting)return;
+            if(paired){connectionWindow?.Close();ShowRemote();}
+            else{pendingAfterEffectsLaunch=true;if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac first so mac-lan can send these items to After Effects.";}else _=FindMac();}
+        });
     }
     // Handles double-clicking the Windows "After Effects (MacBook)" shortcut (mac-lan.exe --ae [files...]).
     // Double-clicking with no files opens the New / Existing project picker right on Windows;
@@ -197,28 +202,31 @@ internal sealed partial class MainWindow : Window
             }
             return;
         }
-        SendClipsToAfterEffects(paths);
-        if(paired)
+        SendClipsToAfterEffects(paths,()=>
         {
-            _=LaunchAfterEffectsOnMacAsync();
-            connectionWindow?.Close();
-            ShowRemote();
-            return;
-        }
-        pendingAfterEffectsLaunch=true;
-        sharedFolder.ShowBarBanner("Connecting to your Mac for After Effects…",15);
-        if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac once, then the After Effects shortcut will open After Effects right in mac-lan.";}
-        else _=FindMac();
+            if(closing||quitting)return;
+            if(paired)
+            {
+                _=LaunchAfterEffectsOnMacAsync();
+                connectionWindow?.Close();
+                ShowRemote();
+                return;
+            }
+            pendingAfterEffectsLaunch=true;
+            sharedFolder.ShowBarBanner("Connecting to your Mac for After Effects…",15);
+            if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac once, then the After Effects shortcut will open After Effects right in mac-lan.";}
+            else _=FindMac();
+        });
     }
     // Each drop that contains videos asks once which game they are from (or Skip), then
     // sends them to After Effects as before. A drop that arrives while the question is
     // open waits for its own question. The question is asked after the drop handler
     // returns so Explorer is never held in its drag operation.
-    readonly Queue<IReadOnlyList<string>> pendingClipDrops=new();
+    readonly Queue<(IReadOnlyList<string> Paths,Action? Then)> pendingClipDrops=new();
     bool askingGame;
-    void SendClipsToAfterEffects(IReadOnlyList<string> paths)
+    void SendClipsToAfterEffects(IReadOnlyList<string> paths,Action? then=null)
     {
-        pendingClipDrops.Enqueue(paths.ToArray());
+        pendingClipDrops.Enqueue((paths.ToArray(),then));
         if(askingGame)return;
         askingGame=true;
         Dispatcher.BeginInvoke(()=>
@@ -227,7 +235,7 @@ internal sealed partial class MainWindow : Window
             {
                 while(pendingClipDrops.Count>0&&!closing&&!quitting)
                 {
-                    var drop=pendingClipDrops.Dequeue();
+                    var (drop,afterDrop)=pendingClipDrops.Dequeue();
                     string? game=null;
                     if(ClipGames.ContainsClips(drop))
                     {
@@ -236,6 +244,7 @@ internal sealed partial class MainWindow : Window
                         if(game!=null)sharedFolder.SetLastGame(game);
                     }
                     sharedFolder.SendToAfterEffects(drop,game);
+                    afterDrop?.Invoke();
                 }
             }
             finally{askingGame=false;}

@@ -240,17 +240,36 @@ func launchMacMenu() error {
 	go func() { done <- child.Wait() }()
 	select {
 	case err := <-done:
-		return err
+		return menuExitError(err, false)
 	case sig := <-signals:
 		_ = child.Process.Signal(sig)
 		select {
 		case err := <-done:
-			return err
+			return menuExitError(err, true)
 		case <-time.After(8 * time.Second):
 			_ = child.Process.Kill()
-			return <-done
+			return menuExitError(<-done, true)
 		}
 	}
+}
+
+// menuExitError keeps a requested stop from showing "mac-lan could not start":
+// when the launcher itself was asked to quit (an update or install retiring it)
+// or the menu was ended by a signal from outside, that is a normal exit.
+func menuExitError(err error, stopping bool) error {
+	if err == nil || stopping {
+		return nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			switch status.Signal() {
+			case syscall.SIGTERM, syscall.SIGINT, syscall.SIGKILL, syscall.SIGHUP:
+				return nil
+			}
+		}
+	}
+	return err
 }
 
 func showMenuFailure(err error) {
