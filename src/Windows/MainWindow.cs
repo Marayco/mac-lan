@@ -40,14 +40,15 @@ internal sealed partial class MainWindow : Window
     string appLabel="";
     bool appSized;
     FilesWindow? filesWindow;
+    AfterEffectsProjectsWindow? aeProjectsWindow;
     // Desktop\mac-lan, kept in step with Desktop/mac-lan on the Mac while connected.
     readonly SharedFolder sharedFolder=new();
     // Runs commands on the Mac and accepts them from it; see RemoteAgent.
     readonly RemoteAgent remoteAgent=new();
     TerminalWindow? terminalWindow;
     ClipboardSync? clipboard;
-    bool remote,closing,connecting,awaitingFileTransfer,quitting;
-    string? preferred;
+    bool remote,closing,connecting,awaitingFileTransfer,quitting,pendingAfterEffectsLaunch;
+    string? preferred=BarPreferencesStore.CurrentUser().LoadPreferredDisplay();
     bool synchronizingMonitors;
     long lastLease;
     ulong controlGeneration;
@@ -74,6 +75,7 @@ internal sealed partial class MainWindow : Window
     uint? pendingAppWindow;
     int reconnectAttempt;
     long lastHostErrorResume,pairedAt;
+    bool streamAudio=true,resumeWithoutAudio;
     // Macs that approved this PC before. A remembered Mac connects by itself when it
     // appears on the network, unless the user disconnected it in this run.
     readonly TrustedMacs trustedMacs=TrustedMacs.ForCurrentUser();
@@ -91,7 +93,7 @@ internal sealed partial class MainWindow : Window
         Glass.Apply(this);Content=root;
         automaticUpdater=new(UpdateProcess.Call,PrepareUpdateRestart,UpdateProcess.RememberApply,UpdateProcess.StartDetached,()=>{Disconnect();Quit();},UpdateSessionActive);
         updatesButton.Click+=(_,_)=>ShowUpdates();
-        tabBar=new TabBar(ShowDesktop,ShowRemote,ShowConnection,ShowUpdates,Quit,m=>SelectMonitor(m),updatesButton,RequestControl,Escape,UserDisconnect,()=>session?.IsReady==true&&CanControlVideo(),ShowFiles,ShowTerminal);
+        tabBar=new TabBar(ShowDesktop,ShowRemote,ShowConnection,ShowUpdates,Quit,m=>SelectMonitor(m),updatesButton,RequestControl,Escape,UserDisconnect,()=>session?.IsReady==true&&CanControlVideo(),ShowFiles,ShowTerminal,filesDropped:DropToAfterEffects,createAfterEffectsShortcut:CreateAfterEffectsShortcut,bundleAfterEffectsProject:ShowAfterEffectsProjects);
         remoteAgent.Prompt+=request=>Dispatcher.BeginInvoke(()=>AnswerRemotePrompt(request));
         remoteAgent.PromptWithdrawn+=id=>Dispatcher.BeginInvoke(()=>RemotePrompt.Withdraw(id));
         tabBar.AutoHideChanged+=()=>{if(remote)Position(false);};
@@ -100,7 +102,7 @@ internal sealed partial class MainWindow : Window
         tabBar.HiddenWhileActive+=()=>{if(remote&&appWindow==null&&!closing){Activate();TryAutomaticControl();}};
         monitors.SelectionChanged+=(_,_)=>{if(!synchronizingMonitors&&monitors.SelectedItem is MonitorArea m)SelectMonitor(m);};
         DockPanel.SetDock(status,Dock.Bottom);root.Children.Add(status);
-        root.Children.Add(body);desktop=new RemoteView(HandlePointer,ReportVideo,LogDiagnostic);desktop.VideoInvalidated+=()=>gate.Disarm("video-stale");desktop.KeyframeNeeded+=RequestKeyframe;desktop.Presented+=TryAutomaticControl;BuildSetup();
+        root.Children.Add(body);desktop=new RemoteView(HandlePointer,ReportVideo,LogDiagnostic);desktop.VideoInvalidated+=()=>gate.Disarm("video-stale");desktop.KeyframeNeeded+=RequestKeyframe;desktop.Presented+=TryAutomaticControl;desktop.FilesDropped+=DropToAfterEffects;BuildSetup();
         keyboard=new KeyboardHook((code,down)=>session?.Send(new{type="key",code,down}),Escape);keyboard.InputLost+=()=>gate.Disarm("foreground-lost");
         gate.Released+=reason=>{if(reason!=null)LogDiagnostic("control-released",reason,UiHealth());keyboard.Release();if(reason!=null)session?.Send(new{type="release",reason});else session?.Send(new{type="release"});UpdateControl();};
         control.Click+=(_,_)=>{if(gate.CanRoute)gate.Disarm("manual");else Arm();};
@@ -118,9 +120,11 @@ internal sealed partial class MainWindow : Window
         Deactivated+=(_,_)=>
         {
             if(appWindow==null)gate.SetContext(session?.IsReady==true,remote,false,"window-deactivated");
-            // Another Windows app (or the taskbar) taking focus on this screen means the user went
-            // back to Windows: switch tabs. Focus on another monitor leaves the Mac view on top.
-            if(!closing&&remote&&appWindow==null)Dispatcher.BeginInvoke(()=>{if(!closing&&remote&&!IsActive&&Native.OtherAppInFrontOn(this))ShowDesktop();},DispatcherPriority.Background);
+            if(!closing&&remote&&appWindow==null)Dispatcher.BeginInvoke(()=>
+            {
+                if(closing||!remote||appWindow!=null||IsActive||!Native.OtherAppInFrontOn(this))return;
+                if(!RefreshDesktopWorkspace())ShowDesktop();
+            },DispatcherPriority.Background);
         };
         // Clicking the Mac view brings it forward; put the mac-lan bar back above it right away.
         Activated+=(_,_)=>{Topmost=remote&&session?.IsPaired==true;if(remote)Dispatcher.BeginInvoke(tabBar.KeepAbove,DispatcherPriority.Background);RefreshContext();TryAutomaticControl();};
@@ -140,7 +144,7 @@ internal sealed partial class MainWindow : Window
                 e.Cancel=true;awaitingFileTransfer=true;gate.Disarm("shutdown");session?.Abort("Closed","app-closed");
                 await Task.WhenAll(filesWindow?.CancelAndWaitAsync()??Task.CompletedTask,sharedFolder.CancelAndWaitAsync());awaitingFileTransfer=false;Close();return;
             }
-            closing=true;Telemetry.Report("shutdown");gate.Disarm("shutdown");desktopWorkspace.Restore();keyboard.Dispose();timer.Stop();updateTimer.Stop();discoveryTimer.Stop();Native.UnregisterHotKey(new WindowInteropHelper(this).Handle,901);Native.RemoveClipboardFormatListener(new WindowInteropHelper(this).Handle);clipboard?.Dispose();clipboard=null;source?.RemoveHook(WndProc);appWindow?.Close();session?.Abort("Closed","app-closed");sharedFolder.Dispose();filesWindow?.Close();terminalWindow?.Close();remoteAgent.Dispose();desktop.Dispose();tabBar.Dispose();
+            closing=true;Telemetry.Report("shutdown");gate.Disarm("shutdown");desktopWorkspace.Restore();keyboard.Dispose();timer.Stop();updateTimer.Stop();discoveryTimer.Stop();Native.UnregisterHotKey(new WindowInteropHelper(this).Handle,901);Native.RemoveClipboardFormatListener(new WindowInteropHelper(this).Handle);clipboard?.Dispose();clipboard=null;source?.RemoveHook(WndProc);appWindow?.Close();session?.Abort("Closed","app-closed");sharedFolder.Dispose();filesWindow?.Close();aeProjectsWindow?.Close();terminalWindow?.Close();remoteAgent.Dispose();desktop.Dispose();tabBar.Dispose();
         };
     }
     internal void Quit(){quitting=true;Close();}
@@ -166,6 +170,68 @@ internal sealed partial class MainWindow : Window
         if(closing||quitting||paths.Count==0)return;
         sharedFolder.Send(paths);ShowFiles();
     }
+    // Clips, folders or .aep files dropped directly onto the MacBook tab in the top bar.
+    void DropToAfterEffects(IReadOnlyList<string> paths)
+    {
+        if(closing||quitting||paths.Count==0)return;
+        sharedFolder.SendToAfterEffects(paths);
+        if(paired){connectionWindow?.Close();ShowRemote();}
+        else{pendingAfterEffectsLaunch=true;if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac first so mac-lan can send these items to After Effects.";}else _=FindMac();}
+    }
+    // Handles double-clicking the Windows "After Effects (MacBook)" shortcut (mac-lan.exe --ae [files...]).
+    // Double-clicking with no files opens the New / Existing project picker right on Windows;
+    // dropping clips or double-clicking a .aep goes straight into After Effects.
+    internal void HandleAfterEffectsRequests(IReadOnlyList<AfterEffectsLaunchRequest> requests)
+    {
+        if(closing||quitting||requests.Count==0)return;
+        var paths=requests.SelectMany(r=>r.Paths).ToList();
+        if(paths.Count==0)
+        {
+            ShowAfterEffectsProjects();
+            if(!paired)
+            {
+                sharedFolder.ShowBarBanner("Connecting to your Mac for After Effects…",15);
+                if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac once, then the After Effects shortcut will list your projects right here.";}
+                else _=FindMac();
+            }
+            return;
+        }
+        sharedFolder.SendToAfterEffects(paths);
+        if(paired)
+        {
+            _=LaunchAfterEffectsOnMacAsync();
+            connectionWindow?.Close();
+            ShowRemote();
+            return;
+        }
+        pendingAfterEffectsLaunch=true;
+        sharedFolder.ShowBarBanner("Connecting to your Mac for After Effects…",15);
+        if(!trustedMacs.Any()){ShowConnection();pairingProgress.Text="Connect to your Mac once, then the After Effects shortcut will open After Effects right in mac-lan.";}
+        else _=FindMac();
+    }
+    async Task LaunchAfterEffectsOnMacAsync()
+    {
+        sharedFolder.ShowBarBanner("Opening After Effects on your Mac…",8);
+        var (ok,message)=await sharedFolder.OpenAfterEffectsAsync();
+        sharedFolder.ShowBarBanner(message,ok?5:10);
+    }
+    void CreateAfterEffectsShortcut()
+    {
+        var (ok,message)=AfterEffectsLauncher.CreateShortcuts();
+        sharedFolder.ShowBarBanner(ok?"Created After Effects (MacBook) shortcut":message,6);
+        MessageBox.Show(message,"mac-lan · After Effects shortcut",MessageBoxButton.OK,ok?MessageBoxImage.Information:MessageBoxImage.Warning);
+    }
+    void ShowAfterEffectsProjects()
+    {
+        if(closing||quitting)return;
+        gate.Disarm("files-open");SendLease();
+        if(aeProjectsWindow!=null){if(aeProjectsWindow.WindowState==WindowState.Minimized)aeProjectsWindow.WindowState=WindowState.Normal;aeProjectsWindow.Activate();return;}
+        var window=new AfterEffectsProjectsWindow(sharedFolder,()=>{if(paired){connectionWindow?.Close();ShowRemote();}});
+        if(IsVisible)window.Owner=this;
+        aeProjectsWindow=window;
+        window.Closed+=(_,_)=>{if(ReferenceEquals(aeProjectsWindow,window))aeProjectsWindow=null;};
+        window.Show();window.Activate();
+    }
     void ShowTerminal()
     {
         if(closing)return;
@@ -181,6 +247,14 @@ internal sealed partial class MainWindow : Window
     void AnswerRemotePrompt(RemotePromptRequest request)
     {
         if(closing){remoteAgent.Answer(request.Id,false);return;}
+        // The bar's INSECURE switch answers every request without a person. It is clearly
+        // marked on the bar and stays off unless the user turns it on.
+        if(tabBar.InsecureAutoApprove)
+        {
+            Telemetry.Report("remote-prompt-allowed","insecure-auto");
+            remoteAgent.Answer(request.Id,true);
+            return;
+        }
         gate.Disarm("remote-prompt");SendLease();
         string origin=request.Origin=="agent"?"REQUEST FROM AN AI AGENT OR LOCAL TOOL":"YOUR COMMAND";
         int answer=RemotePrompt.AskRequest(terminalWindow is {IsVisible:true}?terminalWindow:null,request,origin);
@@ -215,14 +289,15 @@ internal sealed partial class MainWindow : Window
         var selected=DisplayLayout.Select(Native.Monitors(),preferred);Left=(selected.Left+(selected.Width-Width*selected.Dpi/96)/2)*96/selected.Dpi;Top=(selected.Top+Math.Max(12,(selected.Height-Height*selected.Dpi/96)/2))*96/selected.Dpi;Activate();SendLease();
     }
     void ShowDesktop(){gate.Disarm("tab-change");remote=false;Topmost=false;root.Margin=new Thickness(0);body.Child=null;Hide();desktopWorkspace.Restore();tabBar.SetMode(true);RefreshContext();SendLease();status.Text="Windows desktop. Control is released.";}
-    void ShowRemote()
+    void ShowRemote()=>ShowRemote(true);
+    void ShowRemote(bool audio)
     {
         if(appWindow!=null){appWindow.Activate();return;}
         if(session?.IsPaired!=true&&Reconnecting){resumeWantsView=true;ShowReconnecting();return;}
         if(session?.IsPaired!=true&&lastHost!=null){ShowEnded("Not connected to "+MacName+".");return;}
         if(session?.IsPaired!=true){ShowSetup();return;}
         gate.RequestAutomaticControl();
-        if(!session.IsReady&&!session.IsStarting){Start(false);return;}
+        if(!session.IsReady&&!session.IsStarting){Start(false,audio);return;}
         remote=true;ShowInTaskbar=false;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;body.Child=RemotePanel(desktop);Show();Position(false);tabBar.SetMode(false);Activate();RefreshContext();TryAutomaticControl();SendLease();UpdateControl();
     }
     FrameworkElement RemotePanel(RemoteView view)
@@ -335,7 +410,12 @@ internal sealed partial class MainWindow : Window
         {
             case "catalog":bool fresh=connecting,wasResume=resuming;paired=true;connecting=false;resuming=false;pairedAt=Environment.TickCount64;resumeToken=s.ResumeToken;trustedAttempt=false;autoConnectBackoff=120000;if(s.TrustedDevice is var(device,secret)&&lastHost!=null){trustedMacs.Remember(new(lastHost.Name,lastHost.Fingerprint,device,secret));Telemetry.Report("mac-remembered");}if(wasResume)Telemetry.Report("session-resumed");clipboard?.Dispose();clipboard=s.TransferTarget is TransferTarget shared?new ClipboardSync(shared):null;if(s.SupportsRemote&&s.TransferTarget is TransferTarget remoteTarget)remoteAgent.Link(remoteTarget);else remoteAgent.Unlink();if(s.TransferTarget is TransferTarget folderTarget)sharedFolder.Attach(folderTarget,lastHost?.Name);
                 // A fresh pairing already approved viewing, so close the connection page and show the Mac.
-                if(fresh&&wasResume)Dispatcher.BeginInvoke(()=>{if(session==s&&paired)ResumeView();},DispatcherPriority.Background);
+                if(pendingAfterEffectsLaunch)
+                {
+                    pendingAfterEffectsLaunch=false;
+                    Dispatcher.BeginInvoke(()=>{if(session==s&&paired){_=LaunchAfterEffectsOnMacAsync();connectionWindow?.Close();ShowRemote();}},DispatcherPriority.Background);
+                }
+                else if(fresh&&wasResume)Dispatcher.BeginInvoke(()=>{if(session==s&&paired)ResumeView();},DispatcherPriority.Background);
                 else if(fresh)Dispatcher.BeginInvoke(()=>{if(session==s&&paired){connectionWindow?.Close();ShowRemote();}},DispatcherPriority.Background);
                 Title="mac-lan - Connected to your Mac";pairButton.Content="Connected";pairButton.IsEnabled=false;streamSection.Visibility=Visibility.Visible;Telemetry.Report("pairing-approved");windows.ItemsSource=m.GetProperty("windows").EnumerateArray().Select(w=>new WindowChoice(w.GetProperty("id").GetUInt32(),w.GetProperty("app").GetString()+" - "+w.GetProperty("title").GetString(),w.GetProperty("app").GetString()??"Mac app")).ToList();status.Text=pairingProgress.Text=s.VideoError is string videoError?"Connected for files. Video is unavailable on your Mac: "+videoError:"Connected. Use MacBook to view the desktop, or Files to send items to your Mac.";SendLease();break;
             case "ready":Telemetry.Report("stream-started");viewProgress.Text="Mac approved viewing. Waiting for the first video frame...";viewProgress.Visibility=Visibility.Visible;status.Text="Mac approved viewing. Waiting for video; control stays off.";RefreshContext();SendLease();break;
@@ -346,7 +426,7 @@ internal sealed partial class MainWindow : Window
             case "error":case "status":var msg=m.TryGetProperty("message",out var v)?v.GetString():"Mac status changed";status.Text=msg;if(t.GetString()=="error"){Telemetry.Report("capture-failed","host-error");viewProgress.Text=msg;viewProgress.Visibility=Visibility.Visible;}if(m.TryGetProperty("paused",out var paused)&&paused.GetBoolean()){gate.Disarm("mac-paused");(appView??desktop).Clear();viewProgress.Text=msg;viewProgress.Visibility=Visibility.Visible;}break;
         }
     }
-    void Start(bool app)
+    void Start(bool app,bool audio=true)
     {
         if(session==null||!session.IsPaired){status.Text="Connect to your Mac first, then choose what to view.";return;}
         if(session.VideoError is string videoError){if(app){ShowSetup();status.Text=pairingProgress.Text="Connected for files. Video is unavailable on your Mac: "+videoError;}else ShowVideoUnavailable(videoError);return;}
@@ -371,7 +451,8 @@ internal sealed partial class MainWindow : Window
         }
         else{remote=true;gate.RequestAutomaticControl();ShowInTaskbar=false;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;body.Child=RemotePanel(desktop);Show();Position(false);tabBar.SetMode(false);Activate();}
         var profile=codec.SelectedItem as StreamProfile??StreamProfile.DefaultHardware;
-        session.Send(profile.CreateStart(id,(int)resolution.SelectedItem,(int)fps.SelectedItem,(int)bitrate.SelectedItem,app?null:MacDisplaySize()));
+        streamAudio=audio;
+        session.Send(profile.CreateStart(id,(int)resolution.SelectedItem,(int)fps.SelectedItem,(int)bitrate.SelectedItem,app?null:MacDisplaySize(),audio));
         Telemetry.Report("stream-request");status.Text=pairingProgress.Text="Waiting for you to choose Allow on your Mac. Video starts after that approval.";
     }
     // Network drops, a sleeping Mac, view switches and closing App Priority resume with the
@@ -424,9 +505,10 @@ internal sealed partial class MainWindow : Window
         bool resumable=(resumeToken!=null||Remembered(lastHost)!=null)&&lastHost!=null&&!closing&&!quitting&&code is not ("app-closed" or "disposed" or "user-disconnect");
         // A Mac capture error keeps the pairing (files, clipboard) but does not restart video by
         // itself, and a second one within a minute stops reconnecting so an error cannot loop.
-        if(first&&resumable&&code=="host-error"){if(Environment.TickCount64-lastHostErrorResume<60000)resumable=false;else lastHostErrorResume=Environment.TickCount64;}
+        if(first)resumeWithoutAudio=resumable&&remote&&appWindow==null&&streamAudio&&code=="host-error"&&why.Contains("SCStreamErrorDomain Code=-3818 ",StringComparison.Ordinal);
+        if(first&&resumable&&code=="host-error"&&!resumeWithoutAudio){if(Environment.TickCount64-lastHostErrorResume<60000)resumable=false;else lastHostErrorResume=Environment.TickCount64;}
         lastEndReason=why;
-        if(first&&resumable){resumeWantsView=code is not ("view-switch" or "app-window-closed" or "host-error")&&remote&&appWindow==null||code=="display-refit";if(code!="view-switch")pendingAppWindow=null;}
+        if(first&&resumable){resumeWantsView=resumeWithoutAudio||code is not ("view-switch" or "app-window-closed" or "host-error")&&remote&&appWindow==null||code=="display-refit";if(code!="view-switch")pendingAppWindow=null;}
         if(resumable&&reconnectAttempt<ReconnectDelays.Length)
         {
             bool immediate=first&&code is "view-switch" or "app-window-closed" or "display-refit";
@@ -471,7 +553,7 @@ internal sealed partial class MainWindow : Window
         try{if(resumeToken!=null)await s.ConnectResume(host,resumeToken);else await s.ConnectTrusted(host,remembered!.Device,remembered.Token);}
         catch(Exception e){s.Abort("Could not reach "+MacName+".","connect-failed",e);}
     }
-    void CancelReconnect(){reconnectTimer.Stop();resuming=false;reconnectAttempt=0;pendingAppWindow=null;resumeGeneration++;}
+    void CancelReconnect(){resumeWithoutAudio=false;reconnectTimer.Stop();resuming=false;reconnectAttempt=0;pendingAppWindow=null;resumeGeneration++;}
     bool addressStale;
     int resumeGeneration;
     static List<DiscoveredHost> DiscoveredHosts(JsonElement result)
@@ -502,7 +584,7 @@ internal sealed partial class MainWindow : Window
         if(pendingAppWindow is uint id&&windows.ItemsSource is IEnumerable<WindowChoice> list&&list.FirstOrDefault(w=>w.ID==id) is WindowChoice choice){pendingAppWindow=null;windows.SelectedItem=choice;Start(true);return;}
         pendingAppWindow=null;
         if(appWindow!=null){viewProgress.Text="Reconnected. Close this window and open it again from Connection to keep viewing.";viewProgress.Visibility=Visibility.Visible;return;}
-        if(resumeWantsView)ShowRemote();
+        if(resumeWantsView)ShowRemote(!resumeWithoutAudio);
         else if(remote)ShowNotice("Connected to "+MacName,(lastEndReason is {Length:>0} reason?"Video stopped: "+reason+" ":"")+"Files and clipboard are still connected.",("Show Mac",ShowRemote,true),("Back to Windows",ShowDesktop,false));
     }
     void ShowReconnecting()=>ShowNotice("Reconnecting to "+MacName+"…","The connection dropped. mac-lan is reconnecting without a new approval on your Mac. Keep both computers on the same network.",("Back to Windows",ShowDesktop,false));
@@ -561,7 +643,10 @@ internal sealed partial class MainWindow : Window
             if(Native.TaskbarAbove(this))Native.KeepAbove(this);
             if(Native.IsAbove(this,tabBar))tabBar.KeepAbove();
         }
-        RefreshContext();string? videoBlocked=ControlVideoBlockReason();if(gate.CanRoute&&videoBlocked!=null)gate.Disarm(videoBlocked);TryAutomaticControl();UpdateControl();tabBar.SetConnection(paired,gate.CanRoute,Reconnecting&&!paired?"Reconnecting…":session?.IsStarting==true?"Waiting for Mac approval":session?.IsReady==true&&(appView??desktop).LastPresented==0?"Waiting for video":session?.IsReady==true&&(remote||appWindow!=null)&&!gate.CanRoute?controlIssue??(videoBlocked is "video-stale" or "native-heartbeat-stale"?"Video catching up":remote?"Control paused":"Click Mac to control"):viewing?wifiLink.WeakNote:null);
+        RefreshContext();string? videoBlocked=ControlVideoBlockReason();if(gate.CanRoute&&videoBlocked!=null)gate.Disarm(videoBlocked);TryAutomaticControl();UpdateControl();
+        var directTransfer=sharedFolder.DirectTransferStatus();
+        string? barDetail=directTransfer?.Text??(Reconnecting&&!paired?"Reconnecting…":session?.IsStarting==true?"Waiting for Mac approval":session?.IsReady==true&&(appView??desktop).LastPresented==0?"Waiting for video":session?.IsReady==true&&(remote||appWindow!=null)&&!gate.CanRoute?controlIssue??(videoBlocked is "video-stale" or "native-heartbeat-stale"?"Video catching up":remote?"Control paused":"Click Mac to control"):viewing?(wifiLink.WeakNote??(streamAudio?null:"Mac sound unavailable")):null);
+        tabBar.SetConnection(paired,gate.CanRoute,barDetail,directTransfer?.Progress);
         if((appView??desktop).LastPresented>0)viewProgress.Visibility=Visibility.Collapsed;
         if(appWindow!=null)appWindow.Title=AppTitle();
         SendLease();
@@ -628,15 +713,21 @@ internal sealed partial class MainWindow : Window
         bool move=refresh||preferred!=selected.Id;
         if(move){gate.Disarm("monitor-change");desktopWorkspace.Restore();}
         preferred=selected.Id;
+        if(!refresh)
+        {
+            try{BarPreferencesStore.CurrentUser().SavePreferredDisplay(selected.Id);}
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){Telemetry.Log.Record("bar-preference-failed","save-display",error:error);}
+        }
         synchronizingMonitors=true;
         try{monitors.ItemsSource=all;monitors.SelectedItem=selected;tabBar.SetMonitors(all,selected.Id);}
         finally{synchronizingMonitors=false;}
         if(move&&appWindow==null){tabBar.DockTo(selected);if(remote)Position(false);}
     }
-    void RefreshDesktopWorkspace()
+    bool RefreshDesktopWorkspace()
     {
-        if(!remote||appWindow!=null||session?.IsPaired!=true||closing){desktopWorkspace.Restore();return;}
-        var all=Native.Monitors();if(all.Count>0)desktopWorkspace.Activate(DisplayLayout.Select(all,preferred).Id,all);
+        if(!remote||appWindow!=null||session?.IsPaired!=true||closing){desktopWorkspace.Restore();return false;}
+        var all=Native.Monitors();
+        return all.Count>0&&desktopWorkspace.Activate(DisplayLayout.Select(all,preferred).Id,all);
     }
     void Position(bool? strip=null){var all=Native.Monitors();if(all.Count==0||!remote)return;root.Margin=new Thickness(0,tabBar.VideoTopInset,0,0);Topmost=true;Native.PositionCovering(this,DisplayLayout.Select(all,preferred));tabBar.KeepAbove();RefreshDesktopWorkspace();}
     nint WndProc(nint hwnd,int msg,nint w,nint l,ref bool handled)
@@ -671,7 +762,7 @@ internal sealed partial class MainWindow : Window
     // mac-lan restarts as just the bar and reconnects to the remembered Mac by itself.
     bool UpdateSessionActive()
     {
-        bool inUse=IsVisible||appWindow!=null||connectionWindow!=null||terminalWindow is {IsVisible:true}||filesWindow is {IsVisible:true};
+        bool inUse=IsVisible||appWindow!=null||connectionWindow!=null||terminalWindow is {IsVisible:true}||filesWindow is {IsVisible:true}||aeProjectsWindow is {IsVisible:true};
         return remoteAgent.State.Busy||connecting||Reconnecting||gate.CanRoute||filesWindow?.IsBusy==true||sharedFolder.IsBusy||inUse&&(session?.IsReady==true||session?.IsStarting==true);
     }
     async Task CheckUpdates()
@@ -736,6 +827,7 @@ internal sealed class RemoteView : WebView2
     public event Action? VideoInvalidated;
     public event Action? Presented;
     public event Action? KeyframeNeeded;
+    public event Action<IReadOnlyList<string>>? FilesDropped;
     public long LastPresented{get;private set;}
     public string VideoStats{get;private set;}="waiting for video";
     public RemoteView(Action<JsonElement> pointer,Action<string> report,Action<string,string,object?,Exception?> diagnostic)
@@ -792,6 +884,12 @@ internal sealed class RemoteView : WebView2
                     }
                     else if(type=="keyframe"){if(MessageEpoch(m,out long epoch)&&bridge.IsCurrent(epoch)){string? code=m.TryGetProperty("code",out var c)&&c.ValueKind==JsonValueKind.String?c.GetString():null;diagnostic("viewer-recovery",code is "decoder-delayed" or "sequence-gap" or "decoder-error" or "frame-error"?code:"keyframe-needed",DiagnosticHostFields.Viewer(m),null);KeyframeNeeded?.Invoke();}}
                     else if(type=="stats"){VideoStats=m.GetProperty("message").GetString()??"";report(VideoStats);if(lastDiagnostic==0||Stopwatch.GetElapsedTime(lastDiagnostic).TotalSeconds>=5){lastDiagnostic=Stopwatch.GetTimestamp();diagnostic("viewer-health","ok",DiagnosticHostFields.Viewer(m),null);}}
+                    else if(type=="drop")
+                    {
+                        var paths=new List<string>();
+                        if(e.AdditionalObjects!=null)foreach(var item in e.AdditionalObjects)if(item is CoreWebView2File file&&file.Path.Length>0)paths.Add(file.Path);
+                        if(paths.Count>0)FilesDropped?.Invoke(paths);
+                    }
                     else if(MessageEpoch(m,out long epoch)&&bridge.IsCurrent(epoch)&&currentStream?.Invoke()==true)pointer(m);
                 }
                 catch(JsonException){}

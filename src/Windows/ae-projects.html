@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>After Effects Projects</title>
+<style>
+:root{
+  --window:#1e1e1e;--toolbar:#2b2b2b;--toolbar-edge:#000;--group:#262626;--field:#323232;
+  --label:rgba(255,255,255,.88);--secondary:rgba(255,255,255,.55);--tertiary:rgba(255,255,255,.32);
+  --separator:rgba(255,255,255,.09);--stripe:rgba(255,255,255,.03);--hover:rgba(255,255,255,.06);
+  --accent:#9999ff;--accent-strong:#7c7cff;--accent-soft:rgba(153,153,255,.16);
+  --blue:#0a84ff;--green:#30d158;--orange:#ff9f0a;--red:#ff453a;
+  --close:#ff5f57;--close-edge:#e0443e;--minimize:#febc2e;--minimize-edge:#dea123;--zoom:#28c840;--zoom-edge:#1aab29;
+  --font:-apple-system,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-display:-apple-system,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--window);color:var(--label);font:13px/1.4 var(--font);-webkit-font-smoothing:antialiased;user-select:none;overflow:hidden;cursor:default}
+button,input,select{font:inherit;color:inherit}
+.window{display:grid;grid-template-rows:auto auto 1fr auto;height:100%}
+
+/* Frameless macOS-style titlebar */
+.titlebar{display:flex;align-items:center;gap:14px;height:52px;padding:0 14px 0 20px;background:var(--toolbar);border-bottom:1px solid var(--toolbar-edge);box-shadow:inset 0 -1px 0 rgba(255,255,255,.04)}
+.lights{display:flex;gap:8px;flex:none}
+.light{width:12px;height:12px;border-radius:50%;border:.5px solid;padding:0;display:grid;place-items:center}
+.light svg{width:8px;height:8px;opacity:0;stroke:rgba(0,0,0,.6);stroke-width:1.4;stroke-linecap:round;fill:none}
+.lights:hover .light svg{opacity:1}
+.light.close{background:var(--close);border-color:var(--close-edge)}
+.light.minimize{background:var(--minimize);border-color:var(--minimize-edge)}
+.light.zoom{background:var(--zoom);border-color:var(--zoom-edge)}
+.inactive .light{background:#4a4a4a;border-color:#3d3d3d}
+.ae-badge{width:28px;height:28px;border-radius:7px;background:#12102a;border:1.5px solid var(--accent);color:var(--accent);font:700 13px/1 var(--font-display);display:grid;place-items:center;flex:none}
+.title{min-width:0;flex:1}
+.title b{display:block;font:600 15px/1.2 var(--font-display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title small{display:block;font-size:11px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.link-state{display:flex;align-items:center;gap:6px;color:var(--secondary);font-size:12px;white-space:nowrap}
+.link-state i{width:7px;height:7px;border-radius:50%;background:var(--tertiary)}
+.link-state.on i{background:var(--green)}
+
+/* New project hero bar */
+.hero{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:linear-gradient(135deg,rgba(124,124,255,.16),rgba(18,16,42,.55));border:1px solid rgba(153,153,255,.32)}
+.hero-copy{min-width:0;flex:0 0 auto}
+.hero-copy b{display:block;font-size:13.5px}
+.hero-copy small{display:block;font-size:11px;color:var(--secondary)}
+.hero input{flex:1;min-width:170px;height:30px;padding:0 10px;border-radius:6px;border:1px solid rgba(153,153,255,.35);background:rgba(18,16,42,.75);color:var(--label);outline:none}
+.hero input:focus{border-color:var(--accent)}
+.hero .btn.primary{height:30px;padding:0 14px}
+
+/* Controls bar */
+.controls{display:flex;flex-direction:column;gap:10px;padding:12px 20px;background:#222;border-bottom:1px solid var(--separator)}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.search{flex:1;min-width:180px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--separator);background:var(--field);color:var(--label);outline:none}
+.search:focus{border-color:var(--accent)}
+.dest{height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--separator);background:var(--field);color:var(--label);outline:none}
+.btn{height:28px;padding:0 12px;border-radius:6px;border:0;background:rgba(255,255,255,.14);box-shadow:inset 0 .5px 0 rgba(255,255,255,.18),0 .5px 1px rgba(0,0,0,.4);white-space:nowrap;cursor:pointer}
+.btn:hover:not(:disabled){background:rgba(255,255,255,.2)}
+.btn:active:not(:disabled){background:rgba(255,255,255,.25)}
+.btn.primary{background:linear-gradient(#7d7dff,#5a5ae6);color:#fff;font-weight:600}
+.btn.primary:hover:not(:disabled){filter:brightness(1.08)}
+.btn.subtle{background:transparent;box-shadow:none;color:var(--accent);padding:0 8px;height:24px;font-size:12px}
+.btn.subtle:hover:not(:disabled){background:var(--hover)}
+.btn.sm{height:24px;padding:0 9px;font-size:12px}
+.btn:disabled{opacity:.42;cursor:default}
+
+/* Banner */
+.banner{display:none;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid rgba(153,153,255,.35);font-size:12px}
+.banner.show{display:flex}
+.banner.ok{background:rgba(48,209,88,.14);border-color:rgba(48,209,88,.35)}
+.banner.err{background:rgba(255,69,58,.15);border-color:rgba(255,69,58,.4)}
+.banner .msg{flex:1;min-width:0;word-break:break-word}
+
+/* List */
+.list-wrap{min-height:0;overflow:auto;padding:8px 14px}
+.empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--secondary);padding:32px}
+.empty b{display:block;color:var(--label);font-size:14px;margin-bottom:4px}
+.item{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;border:1px solid transparent}
+.item:nth-child(even){background:var(--stripe)}
+.item:hover{background:var(--hover)}
+.item.selected{background:var(--accent-soft);border-color:rgba(153,153,255,.35)}
+.item input[type=checkbox]{width:15px;height:15px;accent-color:var(--accent-strong);margin:0;cursor:pointer}
+.meta{min-width:0}
+.name-line{display:flex;align-items:center;gap:7px;min-width:0}
+.name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:11.5px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.badge{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;flex:none}
+.badge.active{background:rgba(153,153,255,.22);color:#c7c7ff}
+.badge.bundled{background:rgba(48,209,88,.18);color:var(--green)}
+.badge.working{background:rgba(10,132,255,.22);color:#6ec1ff}
+.badge.warn{background:rgba(255,159,10,.2);color:var(--orange)}
+.actions{display:flex;align-items:center;gap:6px;flex:none}
+
+/* Footer */
+.footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 20px;background:var(--toolbar);border-top:1px solid var(--separator);font-size:12px;color:var(--secondary)}
+.footer-left,.footer-right{display:flex;align-items:center;gap:10px}
+.edge{position:fixed;z-index:99}
+.edge.l{left:0;top:6px;bottom:6px;width:5px;cursor:ew-resize}
+.edge.r{right:0;top:6px;bottom:6px;width:5px;cursor:ew-resize}
+.edge.t{top:0;left:6px;right:6px;height:5px;cursor:ns-resize}
+.edge.b{bottom:0;left:6px;right:6px;height:5px;cursor:ns-resize}
+</style>
+</head>
+<body>
+<div class="edge l" data-edge="left"></div><div class="edge r" data-edge="right"></div><div class="edge t" data-edge="top"></div><div class="edge b" data-edge="bottom"></div>
+<div class="window" id="app">
+  <header class="titlebar" id="titlebar">
+    <div class="lights">
+      <button class="light close" id="btnClose" title="Close"><svg viewBox="0 0 8 8"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5"/></svg></button>
+      <button class="light minimize" id="btnMin" title="Minimize"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></button>
+      <button class="light zoom" id="btnZoom" title="Maximize"><svg viewBox="0 0 8 8"><path d="M2 5.5V2h3.5M6 2.5V6H2.5"/></svg></button>
+    </div>
+    <div class="ae-badge">Ae</div>
+    <div class="title">
+      <b>After Effects</b>
+      <small id="subtitle">Start a new project, open an existing .aep, or package clips + pf for Google Drive</small>
+    </div>
+    <div class="link-state" id="linkState"><i></i><span id="linkText">Disconnected</span></div>
+  </header>
+
+  <section class="controls">
+    <div class="hero">
+      <div class="hero-copy">
+        <b>Start New Project</b>
+        <small>Cleans heavy Mac apps &amp; creates Footage/ beside your .aep</small>
+      </div>
+      <input id="newProjectName" type="text" placeholder="Project name (optional, e.g. 3D Car Edit)…">
+      <button class="btn primary" id="btnNewProject">+ New Project</button>
+    </div>
+    <div class="row">
+      <input class="search" id="search" type="text" placeholder="Search existing .aep projects on your MacBook…">
+      <select class="dest" id="destination" title="Where packaged folders are saved on your Mac">
+        <option value="drive">Save to: Desktop/AE Drive Bundles</option>
+        <option value="beside">Save next to each .aep</option>
+      </select>
+      <button class="btn" id="btnScan">Rescan Mac</button>
+      <button class="btn" id="btnBundleOpen" title="Package whichever project is currently open in After Effects">Package Open</button>
+      <button class="btn primary" id="btnBundleSelected" disabled>Package Selected</button>
+    </div>
+    <div class="banner" id="banner"><div class="msg" id="bannerMsg"></div><button class="btn sm" id="bannerOpen" style="display:none">Show in Finder</button></div>
+  </section>
+
+  <main class="list-wrap" id="listWrap"></main>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <span id="summary">Ready</span>
+      <button class="btn subtle" id="btnSelectUnpackaged">Select unpackaged</button>
+      <button class="btn subtle" id="btnClearSelection" style="display:none">Clear selection</button>
+    </div>
+    <div class="footer-right">
+      <button class="btn subtle" id="btnOpenDriveFolder">Open AE Drive Bundles in Finder</button>
+    </div>
+  </footer>
+</div>
+
+<script>
+const post = (msg) => window.chrome.webview.postMessage(msg);
+const $ = (id) => document.getElementById(id);
+let state = { connected: false, macName: '', scanning: false, busy: false, busyPath: '', projects: [], banner: null };
+let selected = new Set();
+let query = '';
+let lastBundledPath = '';
+
+$('btnClose').onclick = () => post({ type: 'window-close' });
+$('btnMin').onclick = () => post({ type: 'window-minimize' });
+$('btnZoom').onclick = () => post({ type: 'window-zoom' });
+$('titlebar').addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('button')) post({ type: 'window-drag' }); });
+$('titlebar').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) post({ type: 'window-zoom' }); });
+document.querySelectorAll('.edge').forEach((el) => el.addEventListener('mousedown', (e) => { if (e.button === 0) post({ type: 'window-resize', name: el.dataset.edge }); }));
+
+$('search').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); render(); });
+$('btnNewProject').onclick = () => post({ type: 'new-project', name: $('newProjectName').value.trim() });
+$('newProjectName').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('btnNewProject').disabled) $('btnNewProject').click(); });
+$('btnScan').onclick = () => post({ type: 'scan' });
+$('btnBundleOpen').onclick = () => post({ type: 'bundle-open', destination: $('destination').value });
+$('btnBundleSelected').onclick = () => {
+  const paths = [...selected];
+  if (paths.length) post({ type: 'bundle-paths', paths, destination: $('destination').value });
+};
+$('btnOpenDriveFolder').onclick = () => post({ type: 'reveal', path: '' });
+$('bannerOpen').onclick = () => { if (lastBundledPath) post({ type: 'reveal', path: lastBundledPath }); };
+$('btnSelectUnpackaged').onclick = () => {
+  filtered().forEach((p) => { if (!p.bundled) selected.add(p.path); });
+  render();
+};
+$('btnClearSelection').onclick = () => { selected.clear(); render(); };
+
+function filtered() {
+  if (!query) return state.projects || [];
+  return (state.projects || []).filter((p) => p.name.toLowerCase().includes(query) || p.folder.toLowerCase().includes(query));
+}
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
+}
+function fmtAge(ms) {
+  const diff = Math.max(0, Date.now() - ms);
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return m + 'm ago';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + 'h ago';
+  const d = Math.floor(h / 24);
+  return d + 'd ago';
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+function render() {
+  $('linkState').className = 'link-state' + (state.connected ? ' on' : '');
+  $('linkText').textContent = state.connected ? (state.macName || 'Mac connected') : 'Mac disconnected';
+  $('btnNewProject').disabled = !state.connected || state.busy;
+  $('newProjectName').disabled = !state.connected || state.busy;
+  $('btnScan').disabled = !state.connected || state.scanning || state.busy;
+  $('btnBundleOpen').disabled = !state.connected || state.busy;
+  $('btnOpenDriveFolder').disabled = !state.connected;
+
+  const existingPaths = new Set((state.projects || []).map((p) => p.path));
+  for (const p of [...selected]) if (!existingPaths.has(p)) selected.delete(p);
+
+  const count = selected.size;
+  $('btnBundleSelected').disabled = !state.connected || state.busy || count === 0;
+  $('btnBundleSelected').textContent = count > 0 ? `Package Selected (${count})` : 'Package Selected';
+  $('btnClearSelection').style.display = count > 0 ? '' : 'none';
+
+  const b = state.banner;
+  if (b && b.text) {
+    $('banner').className = 'banner show' + (b.kind === 'ok' ? ' ok' : b.kind === 'err' ? ' err' : '');
+    $('bannerMsg').textContent = b.text;
+    lastBundledPath = b.revealPath || '';
+    $('bannerOpen').style.display = lastBundledPath ? '' : 'none';
+  } else {
+    $('banner').className = 'banner';
+  }
+
+  const items = filtered();
+  const bundledCount = (state.projects || []).filter((p) => p.bundled).length;
+  $('summary').textContent = state.scanning
+    ? 'Scanning MacBook folders…'
+    : `${items.length} project${items.length === 1 ? '' : 's'}` + (bundledCount ? ` · ${bundledCount} already packaged` : '');
+
+  const wrap = $('listWrap');
+  if (!state.connected) {
+    wrap.innerHTML = '<div class="empty"><div><b>Connect to your MacBook first</b>Once connected, click Rescan Mac to list all .aep projects.</div></div>';
+    return;
+  }
+  if (state.scanning && items.length === 0) {
+    wrap.innerHTML = '<div class="empty"><div><b>Scanning Desktop, Documents, Movies and Downloads…</b>Looking for After Effects projects on your MacBook.</div></div>';
+    return;
+  }
+  if (items.length === 0) {
+    wrap.innerHTML = '<div class="empty"><div><b>No After Effects projects found</b>Save an .aep in Desktop, Documents, Movies or Downloads, then click Rescan Mac.</div></div>';
+    return;
+  }
+
+  wrap.innerHTML = items.map((p) => {
+    const isSel = selected.has(p.path);
+    const isWorking = state.busy && state.busyPath === p.path;
+    const badges = [];
+    if (p.active) badges.push('<span class="badge active">Open in AE</span>');
+    if (isWorking) badges.push('<span class="badge working">Packaging…</span>');
+    else if (p.bundled) badges.push('<span class="badge bundled">Packaged ✓</span>');
+    return `<div class="item${isSel ? ' selected' : ''}" data-path="${esc(p.path)}">
+      <input type="checkbox" ${isSel ? 'checked' : ''} ${state.busy ? 'disabled' : ''}>
+      <div class="meta">
+        <div class="name-line"><span class="name" title="${esc(p.path)}">${esc(p.name)}</span>${badges.join('')}</div>
+        <div class="sub">${esc(p.folder)} · ${fmtSize(p.bytes)} · ${fmtAge(p.modified)}</div>
+      </div>
+      <div class="actions">
+        ${p.bundlePath ? `<button class="btn sm subtle" data-act="show-bundle" data-bundle="${esc(p.bundlePath)}">Show Bundle</button>` : ''}
+        <button class="btn sm" data-act="open" ${state.busy ? 'disabled' : ''}>Open in AE</button>
+        <button class="btn sm primary" data-act="bundle" ${state.busy ? 'disabled' : ''}>${p.bundled ? 'Repackage' : 'Package'}</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  wrap.querySelectorAll('.item').forEach((row) => {
+    const path = row.dataset.path;
+    row.querySelector('input[type=checkbox]').addEventListener('change', (e) => {
+      if (e.target.checked) selected.add(path); else selected.delete(path);
+      render();
+    });
+    row.addEventListener('dblclick', (e) => {
+      if (state.busy || e.target.closest('button') || e.target.closest('input')) return;
+      post({ type: 'open-project', path });
+    });
+    row.querySelectorAll('button[data-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.act;
+        if (act === 'open') post({ type: 'open-project', path });
+        else if (act === 'bundle') post({ type: 'bundle-paths', paths: [path], destination: $('destination').value });
+        else if (act === 'show-bundle') post({ type: 'reveal', path: btn.dataset.bundle });
+      });
+    });
+  });
+}
+
+window.chrome.webview.addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m) return;
+  if (m.type === 'window') {
+    document.body.classList.toggle('inactive', !m.active);
+    return;
+  }
+  if (m.type === 'state') {
+    state = m;
+    render();
+  }
+});
+
+post({ type: 'ready' });
+</script>
+</body>
+</html>

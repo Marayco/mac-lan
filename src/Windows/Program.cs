@@ -51,19 +51,27 @@ internal static class Program
         using var instance=new Mutex(true,@"Local\mac-lan-single-instance",out bool firstInstance);
         using var activate=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\mac-lan-activate");
         // Explorer's "Send to > Mac (mac-lan)" starts mac-lan.exe --send with the selected paths.
-        // They are handed to the running copy, or to this one once it starts.
+        // The Windows "After Effects (MacBook)" shortcut starts mac-lan.exe --ae [files...].
+        // Requests are handed to the running copy, or to this one once it starts.
         using var sendRequests=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\mac-lan-send");
+        using var aeRequests=new EventWaitHandle(false,EventResetMode.AutoReset,AfterEffectsLauncher.EventName);
         bool sending=args.Length>1&&args[0]==SendToShortcut.Argument;
+        bool launchingAe=args.Length>0&&args[0]==AfterEffectsLauncher.Argument;
         if(sending)
         {
             try{SendToShortcut.Enqueue(args.Skip(1).ToArray());}
             catch(Exception e)when(e is System.IO.IOException or UnauthorizedAccessException){sending=false;}
         }
+        if(launchingAe)
+        {
+            try{AfterEffectsLauncher.Enqueue(args.Skip(1).ToArray());}
+            catch(Exception e)when(e is System.IO.IOException or UnauthorizedAccessException){launchingAe=false;}
+        }
         if(!firstInstance&&!layoutSmoke)
         {
             // An updater relaunch can overlap a closing copy briefly; wait for it before giving up.
             try{firstInstance=instance.WaitOne(TimeSpan.FromSeconds(5));}catch(AbandonedMutexException){firstInstance=true;}
-            if(!firstInstance){(sending?sendRequests:activate).Set();return;}
+            if(!firstInstance){(launchingAe?aeRequests:sending?sendRequests:activate).Set();return;}
         }
         var app=new Application { ShutdownMode=ShutdownMode.OnMainWindowClose };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/mac-lan;component/Theme.xaml",UriKind.Relative)});
@@ -77,8 +85,10 @@ internal static class Program
         var main=new MainWindow();
         var watcher=new Thread(()=>{while(activate.WaitOne()){try{app.Dispatcher.BeginInvoke(main.ActivateFromSecondLaunch);}catch(TaskCanceledException){return;}}}){IsBackground=true,Name="mac-lan activation"};
         var sendWatcher=new Thread(()=>{while(sendRequests.WaitOne()){try{app.Dispatcher.BeginInvoke(()=>main.QueueSend(SendToShortcut.Drain()));}catch(TaskCanceledException){return;}}}){IsBackground=true,Name="mac-lan send to"};
-        if(!layoutSmoke){watcher.Start();sendWatcher.Start();}
+        var aeWatcher=new Thread(()=>{while(aeRequests.WaitOne()){try{app.Dispatcher.BeginInvoke(()=>main.HandleAfterEffectsRequests(AfterEffectsLauncher.Drain()));}catch(TaskCanceledException){return;}}}){IsBackground=true,Name="mac-lan after effects"};
+        if(!layoutSmoke){watcher.Start();sendWatcher.Start();aeWatcher.Start();}
         if(sending)app.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,()=>main.QueueSend(SendToShortcut.Drain()));
+        if(launchingAe)app.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,()=>main.HandleAfterEffectsRequests(AfterEffectsLauncher.Drain()));
         app.SessionEnding+=(_,_)=>main.Quit();
         try{app.Run(main);}finally{Telemetry.Flush().Wait(TimeSpan.FromSeconds(2));}
     }

@@ -45,6 +45,12 @@ internal static class SharedFolderChecks
 
             var items=SharedFolderFiles.List(shared);
             Check(items.Any(i=>i.Name=="source"&&i.Folder&&i.Bytes==1)&&items.Any(i=>i.Name=="report (2).pdf"&&i.Bytes==3)&&!items.Any(i=>i.Name.StartsWith(".mac-lan-")),"the PC listing sizes folders by their contents and leaves no staging items");
+
+            var bundle=SharedFolderClient.ParseBundleReceipt(Encoding.UTF8.GetBytes("{\"ok\":true,\"bundleName\":\"Edit (Bundle)\",\"bundleDir\":\"/Users/me/Desktop/AE Drive Bundles/Edit (Bundle)\",\"projectFile\":\"Edit.aep\",\"copiedClips\":7,\"missing\":[\"gone.wav\"]}"));
+            Check(bundle.BundleName=="Edit (Bundle)"&&bundle.BundleDir.EndsWith("Edit (Bundle)")&&bundle.ProjectFile=="Edit.aep"&&bundle.CopiedClips==7&&bundle.Missing.Count==1&&bundle.Missing[0]=="gone.wav","an After Effects bundle receipt parses cleanly");
+            Check(Rejects(()=>SharedFolderClient.ParseBundleReceipt(Encoding.UTF8.GetBytes("{\"ok\":false}"))),"invalid After Effects bundle receipts are refused");
+            var aeProjects=SharedFolderClient.ParseAfterEffectsProjects(Encoding.UTF8.GetBytes("{\"ok\":true,\"projects\":[{\"name\":\"3d.aep\",\"path\":\"/Users/me/Desktop/3d.aep\",\"folder\":\"Desktop\",\"bytes\":2048,\"modified\":\"2026-12-08T14:00:00Z\",\"active\":true,\"bundled\":true,\"bundlePath\":\"/Users/me/Desktop/AE Drive Bundles/3d (Bundle)\"}]}"));
+            Check(aeProjects.Count==1&&aeProjects[0].Name=="3d.aep"&&aeProjects[0].Active&&aeProjects[0].Bundled&&aeProjects[0].BundlePath.EndsWith("3d (Bundle)"),"scanned Mac After Effects projects parse cleanly");
         }
         finally{try{Directory.Delete(root,true);}catch(IOException){}}
         Console.WriteLine($"{checks} shared folder checks passed.");

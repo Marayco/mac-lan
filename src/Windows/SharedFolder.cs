@@ -19,6 +19,10 @@ internal sealed class SharedJob(int id,SharedJobKind kind,string name,bool folde
     public FileOffer? Offer {get;init;}
     // Created by the folder sync rather than by a drop, a pick or Send to.
     public bool Automatic {get;init;}
+    // Direct drop onto the MacBook tab (or --ae launcher): hand off to After Effects
+    // without creating a duplicate local copy in Windows Desktop\mac-lan.
+    public string? Action {get;init;}
+    public bool SkipLocalCopy {get;init;}
     public bool Failed {get;set;}
     public bool Running {get;set;}
     public string Text {get;set;}="";
@@ -58,6 +62,8 @@ internal sealed class SharedFolder : IDisposable
     public string? Problem {get;private set;}
     public bool RevealOnSend {get;private set;}=true;
     public bool SendToMenu {get;private set;}=true;
+    // The Files window floats above other windows unless the user unpins it.
+    public bool KeepOnTop {get;private set;}=true;
     public IReadOnlyList<SharedItem> MacItems {get;private set;}=Array.Empty<SharedItem>();
     public IReadOnlyList<SharedItem> PcItems {get;private set;}=Array.Empty<SharedItem>();
     public IReadOnlyList<SharedJob> Jobs=>jobs;
@@ -65,9 +71,34 @@ internal sealed class SharedFolder : IDisposable
     public event Action? Changed;
     string? notice;
     DateTime noticeAt;
+    string? barBanner;
+    DateTime barBannerUntil;
     // A one-off message, such as an item that could not be added. It fades after a while.
     public string? Notice=>notice!=null&&DateTime.UtcNow-noticeAt<TimeSpan.FromSeconds(12)?notice:null;
     public void Note(string text){notice=text;noticeAt=DateTime.UtcNow;Raise();}
+    public void ShowBarBanner(string text,int seconds=6){barBanner=text;barBannerUntil=DateTime.UtcNow.AddSeconds(seconds);Raise();}
+
+    // Compact status shown right on the top bar while a direct drop/AE transfer runs.
+    public (string Text,double? Progress)? DirectTransferStatus()
+    {
+        var active=jobs.FirstOrDefault(j=>j.SkipLocalCopy&&j.Running);
+        if(active!=null)
+        {
+            double? fraction=active.Total>0?Math.Clamp((double)active.Done/active.Total,0,1):(double?)null;
+            int queued=jobs.Count(j=>j.SkipLocalCopy&&!j.Failed);
+            string label=queued>1?$"Sending {active.Name} (+{queued-1} more)":$"Sending {active.Name}";
+            string pct=fraction!=null?$" · {(int)Math.Round(fraction.Value*100)}%":"";
+            return (label+pct,fraction);
+        }
+        int waiting=jobs.Count(j=>j.SkipLocalCopy&&!j.Failed);
+        if(waiting>0)
+        {
+            string label=waiting==1?"1 item queued for After Effects":$"{waiting} items queued for After Effects";
+            return (Connected?label:label+" (waiting for Mac)",null);
+        }
+        if(barBanner!=null&&DateTime.UtcNow<barBannerUntil)return (barBanner,null);
+        return null;
+    }
 
     public SharedFolder(string? localRoot=null,string? statePath=null)
     {
@@ -90,6 +121,7 @@ internal sealed class SharedFolder : IDisposable
                     foreach(var name in names.EnumerateArray())if(name.GetString() is {Length:>0} text)set.Add(text);
             if(root.TryGetProperty("revealOnSend",out var reveal)&&reveal.ValueKind is JsonValueKind.True or JsonValueKind.False)RevealOnSend=reveal.GetBoolean();
             if(root.TryGetProperty("sendToMenu",out var menu)&&menu.ValueKind is JsonValueKind.True or JsonValueKind.False)SendToMenu=menu.GetBoolean();
+            if(root.TryGetProperty("keepOnTop",out var top)&&top.ValueKind is JsonValueKind.True or JsonValueKind.False)KeepOnTop=top.GetBoolean();
         }
         catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){}
     }
@@ -99,7 +131,7 @@ internal sealed class SharedFolder : IDisposable
         {
             Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
             string temporary=statePath+"."+Guid.NewGuid().ToString("N")+".tmp";
-            File.WriteAllBytes(temporary,JsonSerializer.SerializeToUtf8Bytes(new{mac=memory.Mac.Order(),pc=memory.Pc.Order(),revealOnSend=RevealOnSend,sendToMenu=SendToMenu}));
+            File.WriteAllBytes(temporary,JsonSerializer.SerializeToUtf8Bytes(new{mac=memory.Mac.Order(),pc=memory.Pc.Order(),revealOnSend=RevealOnSend,sendToMenu=SendToMenu,keepOnTop=KeepOnTop}));
             File.Move(temporary,statePath,true);
         }
         catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
@@ -114,6 +146,7 @@ internal sealed class SharedFolder : IDisposable
     void Kick()=>kick.TrySetResult();
 
     public void SetRevealOnSend(bool value){RevealOnSend=value;Save();Raise();}
+    public void SetKeepOnTop(bool value){KeepOnTop=value;Save();}
     public void SetSendToMenu(bool value){SendToMenu=value;Save();SendToShortcut.Apply(value);Raise();}
 
     public void Attach(TransferTarget transfer,string? macName)
@@ -135,7 +168,13 @@ internal sealed class SharedFolder : IDisposable
     public Task CancelAndWaitAsync(){current?.Cancel();return currentDone?.Task??Task.CompletedTask;}
 
     // Items the user dropped, picked or sent from Explorer. They go ahead of folder sync.
-    public string? Send(IEnumerable<string> paths)
+    public string? Send(IEnumerable<string> paths)=>SendInternal(paths,action:null,skipLocalCopy:false);
+
+    // Direct handoff to After Effects (drop onto the MacBook tab or --ae shortcut):
+    // uploads straight to the Mac without duplicating large footage on Windows Desktop.
+    public string? SendToAfterEffects(IEnumerable<string> paths)=>SendInternal(paths,action:"after-effects",skipLocalCopy:true);
+
+    string? SendInternal(IEnumerable<string> paths,string? action,bool skipLocalCopy)
     {
         string? problem=null;int added=0;
         int insertAt=jobs.FindIndex(job=>job.Automatic&&!job.Running);if(insertAt<0)insertAt=jobs.Count;
@@ -148,13 +187,13 @@ internal sealed class SharedFolder : IDisposable
                 if((attributes&FileAttributes.ReparsePoint)!=0){problem="Shortcuts and linked folders can't be sent. Choose the original file instead.";continue;}
                 string name=Path.GetFileName(path);FileTransferPackage.ValidateName(name);
                 if(jobs.Any(job=>job.Source!=null&&string.Equals(job.Source,path,StringComparison.OrdinalIgnoreCase)&&!job.Failed))continue;
-                jobs.Insert(insertAt++,new SharedJob(++nextId,SharedJobKind.Send,name,(attributes&FileAttributes.Directory)!=0){Source=path,Text=Connected?"Waiting":"Waiting for your Mac"});
+                jobs.Insert(insertAt++,new SharedJob(++nextId,SharedJobKind.Send,name,(attributes&FileAttributes.Directory)!=0){Source=path,Action=action,SkipLocalCopy=skipLocalCopy,Text=Connected?"Waiting":"Waiting for your Mac"});
                 added++;
             }
             catch(Exception e)when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or NotSupportedException)
             {problem=e is InvalidDataException?e.Message:"One of these items can't be read. Check that it still exists and you can open it.";}
         }
-        if(problem!=null)Note(problem);
+        if(problem!=null){Note(problem);if(skipLocalCopy)ShowBarBanner(problem,7);}
         if(added>0){Kick();Raise();}
         return problem;
     }
@@ -176,6 +215,67 @@ internal sealed class SharedFolder : IDisposable
         try{using var client=new SharedFolderClient(transfer);await client.RevealAsync(name,CancellationToken.None);return null;}
         catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
         {return e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.";}
+    }
+    public async Task<(bool Ok,string Message)> OpenAfterEffectsAsync()
+    {
+        if(target is not TransferTarget transfer)return (false,"Connect to your Mac first.");
+        try
+        {
+            using var client=new SharedFolderClient(transfer);
+            var (app,closed)=await client.OpenAfterEffectsAsync(CancellationToken.None);
+            string summary=closed.Count==0?$"Opened {app}":$"Opened {app} · closed {string.Join(", ",closed.Take(3))}{(closed.Count>3?$" (+{closed.Count-3})":"")}";
+            return (true,summary);
+        }
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (false,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<(AfterEffectsScanResult? Scan,string? Error)> ListAfterEffectsProjectsAsync()
+    {
+        if(target is not TransferTarget transfer)return (null,"Connect to your Mac first.");
+        try{using var client=new SharedFolderClient(transfer);return (await client.ListAfterEffectsProjectsAsync(CancellationToken.None),null);}
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (null,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<(bool Ok,string Message)> CreateNewAfterEffectsProjectAsync(string? name,bool closeCurrent=false)
+    {
+        if(target is not TransferTarget transfer)return (false,"Connect to your Mac first.");
+        try
+        {
+            using var client=new SharedFolderClient(transfer);
+            var (app,projectPath,closed)=await client.CreateNewAfterEffectsProjectAsync(name,closeCurrent,CancellationToken.None);
+            string created=string.IsNullOrEmpty(projectPath)?$"Started new project in {app}":$"Created {Path.GetFileName(projectPath)} (+ Footage/) in {app}";
+            string summary=closed.Count==0?created:$"{created} · closed {string.Join(", ",closed.Take(3))}{(closed.Count>3?$" (+{closed.Count-3})":"")}";
+            return (true,summary);
+        }
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (false,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<(bool Ok,string Message)> OpenAfterEffectsProjectAsync(string projectPath,bool closeCurrent=false)
+    {
+        if(target is not TransferTarget transfer)return (false,"Connect to your Mac first.");
+        try
+        {
+            using var client=new SharedFolderClient(transfer);
+            var (app,closed)=await client.OpenAfterEffectsProjectAsync(projectPath,closeCurrent,CancellationToken.None);
+            string summary=closed.Count==0?$"Opened {Path.GetFileName(projectPath)} in {app}":$"Opened {Path.GetFileName(projectPath)} · closed {string.Join(", ",closed.Take(3))}{(closed.Count>3?$" (+{closed.Count-3})":"")}";
+            return (true,summary);
+        }
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (false,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
+    }
+    public async Task<string?> RevealAfterEffectsPathAsync(string? path)
+    {
+        if(target is not TransferTarget transfer)return "Connect to your Mac first.";
+        try{using var client=new SharedFolderClient(transfer);await client.RevealAfterEffectsPathAsync(path,CancellationToken.None);return null;}
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.";}
+    }
+    public async Task<(AfterEffectsBundleReceipt? Receipt,string? Error)> BundleAfterEffectsAsync(string? projectPath=null,string destination="drive")
+    {
+        if(target is not TransferTarget transfer)return (null,"Connect to your Mac first.");
+        try{using var client=new SharedFolderClient(transfer);return (await client.BundleAfterEffectsAsync(projectPath,destination,CancellationToken.None),null);}
+        catch(Exception e)when(e is IOException or HttpRequestException or OperationCanceledException)
+        {return (null,e is IOException?e.Message:"Your Mac didn't respond. Check the connection and try again.");}
     }
     public void ShowOnPc(string? name)
     {
@@ -295,6 +395,7 @@ internal sealed class SharedFolder : IDisposable
         {
             job.Failed=true;
             job.Text=e is IOException or InvalidDataException?e.Message:e is HttpRequestException?"Your Mac didn't respond. Check the connection, then retry.":"This item can't be read. Check that it still exists, then retry.";
+            if(job.SkipLocalCopy)ShowBarBanner(job.Text,10);
         }
         finally{job.Running=false;current=null;currentDone.TrySetResult();Raise();}
     }
@@ -303,11 +404,18 @@ internal sealed class SharedFolder : IDisposable
     {
         string source=job.Source!;
         bool inside=string.Equals(Path.GetDirectoryName(source),Path.TrimEndingDirectorySeparator(Path.GetFullPath(LocalRoot)),StringComparison.OrdinalIgnoreCase);
-        job.Text=job.Folder?"Packing folder":"Sending to your Mac";Raise();
+        job.Text=job.Folder?"Packing folder":job.Action=="after-effects"?"Sending to After Effects":"Sending to your Mac";Raise();
         using var package=job.Folder?await FileTransferPackage.CreateFolderAsync(source,null,token):FileTransferPackage.CreateFile(source);
-        job.Text="Sending to your Mac";job.Total=package.Length;Raise();
-        var receipt=await new FileTransferClient(transfer).SendAsync(package,progress,token,RevealOnSend);
+        job.Text=job.Action=="after-effects"?"Sending to After Effects":"Sending to your Mac";job.Total=package.Length;Raise();
+        var receipt=await new FileTransferClient(transfer).SendAsync(package,progress,token,reveal:job.Action==null&&RevealOnSend,action:job.Action);
         memory.Mac.Add(receipt.Name);
+        if(job.SkipLocalCopy)
+        {
+            if(inside)memory.Pc.Add(job.Name);
+            recent[receipt.Name]=("to-mac",DateTime.UtcNow);
+            if(job.Action=="after-effects")ShowBarBanner($"Sent {job.Name} to After Effects");
+            return;
+        }
         if(inside){memory.Pc.Add(job.Name);recent[job.Name]=("to-mac",DateTime.UtcNow);return;}
         job.Text="Adding to this PC's folder";Raise();
         try

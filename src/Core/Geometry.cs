@@ -19,7 +19,7 @@ public static class DisplayLayout
         return ordered.Select((m,i)=>new DisplayChoice(m,monitors.Count==2?(horizontal?(i==0?"Left":"Right"):(i==0?"Top":"Bottom")):$"Display {i+1}"+(m.Primary?" (main)":""))).ToArray();
     }
     public static MonitorArea Select(IReadOnlyList<MonitorArea> monitors, string? preferred = null) =>
-        monitors.FirstOrDefault(m => m.Id == preferred) ?? monitors.FirstOrDefault(m => !m.Primary) ?? monitors.First();
+        monitors.FirstOrDefault(m => m.Id == preferred) ?? monitors.FirstOrDefault(m => m.Primary) ?? monitors.First();
 }
 public static class TabBarLayout
 {

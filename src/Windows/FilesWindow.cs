@@ -1,7 +1,10 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using MacDow.Core;
 using Microsoft.Web.WebView2.Core;
@@ -29,13 +32,56 @@ internal sealed class FilesWindow : Window
     {
         this.shared=shared;this.session=session;this.agent=agent;
         Title="mac-lan · Shared folder";Width=780;Height=640;MinWidth=480;MinHeight=460;WindowStartupLocation=WindowStartupLocation.CenterScreen;
-        Glass.Apply(this);Background=Glass.Solid;
+        FontFamily=new System.Windows.Media.FontFamily("Segoe UI");Foreground=Glass.Ink;
+        Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30,30,30));
+        // The page draws a macOS-style title bar. The window keeps its Windows frame for the
+        // shadow, rounded corners, snapping and the taskbar, but has no Windows title bar.
+        WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(0),GlassFrameThickness=new Thickness(0,0,0,1),UseAeroCaptionButtons=false,CornerRadius=new CornerRadius(0)});
+        Topmost=shared.KeepOnTop;
         Content=view;
+        SourceInitialized+=(_,_)=>
+        {
+            var hwnd=new WindowInteropHelper(this).Handle;int dark=1,round=2;
+            try{DwmSetWindowAttribute(hwnd,20,ref dark,sizeof(int));DwmSetWindowAttribute(hwnd,33,ref round,sizeof(int));}catch(DllNotFoundException){}
+        };
         Loaded+=async(_,_)=>await StartAsync();
+        Activated+=(_,_)=>PushWindow();Deactivated+=(_,_)=>PushWindow();
+        StateChanged+=(_,_)=>{FitMaximized();PushWindow();};
         shared.Changed+=QueuePush;
         // Relative times ("2 min ago") and fading notices stay current without activity.
         refresh.Tick+=(_,_)=>QueuePush();refresh.Start();
         Closed+=(_,_)=>{shared.Changed-=QueuePush;refresh.Stop();view.Dispose();};
+    }
+
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern bool PostMessage(nint hwnd,int message,nint wParam,nint lParam);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    const int WM_SYSCOMMAND=0x0112,SC_SIZE=0xF000,SC_MOVE_CAPTION=0xF012;
+    static readonly Dictionary<string,int> Edges=new(){["left"]=1,["right"]=2,["top"]=3,["top-left"]=4,["top-right"]=5,["bottom"]=6,["bottom-left"]=7,["bottom-right"]=8};
+
+    // A maximized window without a title bar reaches past the screen by its resize frame;
+    // inset the page by that much so nothing is cut off.
+    void FitMaximized()
+    {
+        if(WindowState!=WindowState.Maximized){view.Margin=new Thickness(0);return;}
+        double scale=System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
+        double frame=(GetSystemMetrics(32)+GetSystemMetrics(92))/scale; // SM_CXSIZEFRAME + SM_CXPADDEDBORDER
+        view.Margin=new Thickness(frame);
+    }
+
+    // Moving and resizing run Windows' own loops, so snapping and Aero Shake keep working.
+    void SystemCommand(int command)
+    {
+        var hwnd=new WindowInteropHelper(this).Handle;if(hwnd==0)return;
+        ReleaseCapture();PostMessage(hwnd,WM_SYSCOMMAND,command,0);
+    }
+
+    void PushWindow()
+    {
+        if(!ready||view.CoreWebView2==null)return;
+        try{view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new{type="window",active=IsActive,maximized=WindowState==WindowState.Maximized,keepOnTop=Topmost}));}
+        catch(Exception e)when(e is InvalidOperationException or System.Runtime.InteropServices.COMException){}
     }
 
     async Task StartAsync()
@@ -60,6 +106,8 @@ internal sealed class FilesWindow : Window
         catch(Exception e)when(e is not OutOfMemoryException)
         {
             Telemetry.Log.Record("files-window","webview-failed",error:e);
+            // Without the page there is no title bar to move or close the window with.
+            WindowChrome.SetWindowChrome(this,null);Glass.Apply(this);
             var fallback=new StackPanel{Margin=new Thickness(28)};
             fallback.Children.Add(new TextBlock{Text="The Files window needs the Microsoft Edge WebView2 Runtime.",FontSize=18,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)});
             fallback.Children.Add(new TextBlock{Text="Your shared folder still syncs in the background: "+shared.LocalRoot,Foreground=Glass.Muted,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,16)});
@@ -80,7 +128,13 @@ internal sealed class FilesWindow : Window
             bool value=m.TryGetProperty("value",out var v)&&v.ValueKind==JsonValueKind.True;
             switch(type)
             {
-                case "ready":ready=true;Push();break;
+                case "ready":ready=true;Push();PushWindow();break;
+                case "window-drag":if(WindowState!=WindowState.Minimized)SystemCommand(SC_MOVE_CAPTION);break;
+                case "window-resize":if(WindowState==WindowState.Normal&&name!=null&&Edges.TryGetValue(name,out int edge))SystemCommand(SC_SIZE+edge);break;
+                case "window-close":Close();break;
+                case "window-minimize":WindowState=WindowState.Minimized;break;
+                case "window-zoom":WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;break;
+                case "keep-on-top":Topmost=value;shared.SetKeepOnTop(value);PushWindow();break;
                 case "drop":
                 {
                     var paths=new List<string>();

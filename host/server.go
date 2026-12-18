@@ -248,6 +248,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.transfers.serveShared(w, r, s.peerAllowed)
 		return
 	}
+	if (r.URL.Path == "/app/after-effects" || strings.HasPrefix(r.URL.Path, "/app/after-effects/")) && s.transfers != nil {
+		s.transfers.serveAfterEffects(w, r, s.peerAllowed)
+		return
+	}
 	if r.URL.Path == "/remote" && s.transfers != nil && s.remote != nil {
 		s.serveRemote(w, r)
 		return

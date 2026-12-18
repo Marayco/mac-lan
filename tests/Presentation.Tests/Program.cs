@@ -34,6 +34,69 @@ internal static class Program
         Check(!picker.IsEnabled&&changes==1,"Single-display fallback cannot issue a stale selection");
         picker.Update(new[]{main,left,main with{Id="above",Top=-1080}},"above");
         Check(picker.Items.Count==3&&picker.IsEnabled&&((DisplayChoice)picker.SelectedItem).Monitor.Id=="above"&&changes==1,"Hotplug and settings synchronization retain the selected display without callbacks");
+        {
+            string directory=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"mac-lan-insecure-test-"+Guid.NewGuid().ToString("N"));
+            string path=System.IO.Path.Combine(directory,"bar-preferences.json");
+            var bar=new TabBar(()=>{},()=>{},()=>{},()=>{},()=>{},_=>{},new Button(),files:()=>{},terminal:()=>{},barPreferences:new BarPreferencesStore(path),filesDropped:_=>{},createAfterEffectsShortcut:()=>{},bundleAfterEffectsProject:()=>{});
+            try
+            {
+                Check(bar.AllowDrop,"The top bar accepts drag-and-drop onto the MacBook tab");
+                var surface=Logical(bar).OfType<Border>().Single(b=>b.Name=="Surface");
+                Check(bar.AllowsTransparency&&bar.Background is SolidColorBrush{Color.A:0}&&surface.Background is LinearGradientBrush fade&&
+                    fade.StartPoint.Y<fade.EndPoint.Y&&fade.GradientStops.Any(s=>s.Offset>0&&s.Offset<1)&&
+                    fade.GradientStops.Last().Color.A<fade.GradientStops.First().Color.A,
+                    "The bar draws its lower fade inside its own borderless surface");
+                Check(bar.Foreground is SolidColorBrush{Color:var ink}&&ink==Glass.Ink.Color,"Bar labels use the light text colour on the dark surface");
+                Check(surface.RenderTransform is TranslateTransform{Y:0}&&surface.Opacity==1,"The bar surface starts in place, ready to slide when it auto-hides");
+                var barStyle=(Style)Application.Current.FindResource("BarButton");
+                Check(Logical(bar).OfType<Button>().All(b=>b.Style==barStyle),"Every top-bar button uses the animated bar style");
+                var thumb=Logical(bar).OfType<Border>().Single(b=>b.Width==84&&b.RenderTransform is TranslateTransform);
+                var segment=Logical(bar).OfType<Button>().Single(b=>(b.Content as string)=="MacBook");
+                Check(((TranslateTransform)thumb.RenderTransform).X==0&&segment.FontWeight==FontWeights.Normal,"The selection pill starts behind the Windows tab");
+                bar.SetMode(false);
+                Check(((TranslateTransform)thumb.RenderTransform).X==84&&segment.FontWeight==FontWeights.SemiBold,"Switching to MacBook moves the selection pill behind the MacBook tab");
+                bar.SetMode(true);
+                Check(!bar.InsecureAutoApprove,"The INSECURE switch starts off");
+                var insecureButton=Logical(bar).OfType<Button>().FirstOrDefault(b=>(b.Content as string)?.StartsWith("INSECURE")==true);
+                Check(insecureButton!=null,"The top bar exposes an INSECURE switch");
+                var switchButton=insecureButton!;
+                bar.SetInsecureAutoApprove(true);
+                Check(bar.InsecureAutoApprove&&(switchButton.Content as string)=="INSECURE ON","Turning INSECURE on marks the bar and allows approvals automatically");
+                Check(new BarPreferencesStore(path).LoadInsecureAutoApprove(),"The INSECURE choice is saved for the next launch");
+                bar.SetInsecureAutoApprove(false);
+                Check(!bar.InsecureAutoApprove&&(switchButton.Content as string)=="INSECURE","Turning INSECURE off restores the asking state");
+                var menuHeaders=bar.ContextMenu!.Items.OfType<MenuItem>().Select(i=>i.Header as string).ToList();
+                Check(menuHeaders.Contains("After Effects projects (package)…")&&menuHeaders.Contains("Create After Effects shortcut…"),"The More menu exposes the After Effects projects GUI and shortcut actions");
+            }
+            finally
+            {
+                bar.Close();
+                if(System.IO.Directory.Exists(directory))System.IO.Directory.Delete(directory,true);
+            }
+        }
+        {
+            string temp=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"mac-lan-ae-test-"+Guid.NewGuid().ToString("N"));
+            try
+            {
+                string queueDir=System.IO.Path.Combine(temp,"ae-requests");
+                AfterEffectsLauncher.Enqueue(Array.Empty<string>(),queueDir);
+                AfterEffectsLauncher.Enqueue(new[]{@"C:\clips\intro.mp4",@"C:\clips\edit.aep"},queueDir);
+                var drained=AfterEffectsLauncher.Drain(queueDir);
+                Check(drained.Count==2&&drained[0].Paths.Count==0&&drained[1].Paths.Count==2&&drained[1].Paths[1].EndsWith("edit.aep"),"The After Effects launcher queues empty and file-bearing --ae requests");
+                Check(AfterEffectsLauncher.Drain(queueDir).Count==0,"Draining clears queued --ae requests");
+
+                string icoPath=System.IO.Path.Combine(temp,"ae.ico");
+                Check(AfterEffectsLauncher.TryWriteIcon(icoPath)&&System.IO.File.Exists(icoPath)&&System.IO.File.ReadAllBytes(icoPath) is [0,0,1,0,..],"The After Effects shortcut icon renders as a valid ICO file");
+
+                string clip=System.IO.Path.Combine(temp,"clip.mp4");
+                System.IO.File.WriteAllText(clip,"bytes");
+                using var shared=new SharedFolder(System.IO.Path.Combine(temp,"desktop-shared"),System.IO.Path.Combine(temp,"state.json"));
+                string? problem=shared.SendToAfterEffects(new[]{clip});
+                Check(problem==null&&shared.Jobs.Count==1&&shared.Jobs[0].Action=="after-effects"&&shared.Jobs[0].SkipLocalCopy,"Dropping onto the MacBook tab queues a direct After Effects upload without local Desktop duplication");
+                Check(shared.DirectTransferStatus() is {Text:string text}&&text.Contains("After Effects"),"Direct After Effects transfers report compact top-bar status");
+            }
+            finally{if(System.IO.Directory.Exists(temp))System.IO.Directory.Delete(temp,true);}
+        }
         BrowserLayoutChecks.Run();
         Console.WriteLine("Presentation checks passed; no windows shown, hooks, capture or input.");
         app.Shutdown();
@@ -54,6 +117,14 @@ internal static class Program
         {
             var child=VisualTreeHelper.GetChild(root,i);yield return child;
             foreach(var item in Descendants(child))yield return item;
+        }
+    }
+    static IEnumerable<DependencyObject> Logical(DependencyObject root)
+    {
+        foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            yield return child;
+            foreach(var nested in Logical(child))yield return nested;
         }
     }
 }

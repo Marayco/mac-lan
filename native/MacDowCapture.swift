@@ -10,6 +10,7 @@ import VideoToolbox
 import ImageIO
 import UniformTypeIdentifiers
 import CoreAudio
+import IOKit
 
 // The MacBook's speakers stay silent while Windows plays the stream. The previous mute state
 // is restored on every normal exit path, including SIGTERM.
@@ -278,7 +279,78 @@ struct CursorEncodingCache {
     }
 }
 
+func lidClosed() -> Bool {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard root != 0 else { return false }
+    defer { IOObjectRelease(root) }
+    return IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool == true
+}
+
+// ScreenCaptureKit can take 15 seconds to reject audio during a closed-lid
+// launch. Give sound its own stream so that startup and failure leave video live.
+final class DesktopSound: NSObject, SCStreamDelegate {
+    @MainActor private var current: SCStream?
+    @MainActor private var filter: SCContentFilter?
+    @MainActor private weak var output: SCStreamOutput?
+    @MainActor private var recentStops: [TimeInterval] = []
+
+    @MainActor func start(filter: SCContentFilter, output: SCStreamOutput) async {
+        self.filter = filter
+        self.output = output
+        muteMacOutput()
+        // A closed-lid Mac may still serve video while its audio device is asleep.
+        // Limit the wake request to startup, including one retry of SCStream's
+        // audio-start failure. caffeinate exits on its own if the helper exits.
+        let wake = Process()
+        wake.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+        wake.arguments = ["-du", "-t", "35"]
+        try? wake.run()
+        defer { if wake.isRunning { wake.terminate() } }
+        let config = SCStreamConfiguration()
+        config.width = 16; config.height = 16
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        config.capturesAudio = true; config.sampleRate = 48_000; config.channelCount = 2
+        config.excludesCurrentProcessAudio = true
+        for attempt in 0..<2 {
+            let stream = SCStream(filter: filter, configuration: config, delegate: self)
+            current = stream
+            do {
+                try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: DispatchQueue(label: "mac-lan.audio", qos: .userInteractive))
+                try await stream.startCapture()
+                if current === stream { muteMacOutput() }
+                return
+            } catch {
+                guard current === stream else { return }
+                current = nil
+                let failure = error as NSError
+                if failure.domain != SCStreamErrorDomain || failure.code != -3818 { break }
+            }
+            if attempt == 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+        }
+        status("Mac sound unavailable; desktop video continues")
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        Task { @MainActor in
+            guard self.current === stream else { return }
+            self.current = nil
+            // The viewer still owns the audio route until this helper exits.
+            let now = ProcessInfo.processInfo.systemUptime
+            self.recentStops = self.recentStops.filter { now - $0 < 60 }
+            guard self.recentStops.count < 3, let filter = self.filter, let output = self.output else {
+                status("Mac sound unavailable; desktop video continues")
+                return
+            }
+            self.recentStops.append(now)
+            status("Reconnecting Mac sound")
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            await self.start(filter: filter, output: output)
+        }
+    }
+}
+
 final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
+    let desktopSound = DesktopSound()
     var stream: SCStream?
     // What the running stream was built from, so it can be started again; see restartCapture.
     var captureFilter: SCContentFilter?
@@ -384,13 +456,16 @@ final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
         config.queueDepth = 3; config.showsCursor = false
         config.pixelFormat = codec == "h264" ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA
         // Mac sound travels with the picture: 48 kHz stereo, without this helper's own output.
-        config.capturesAudio = audio; config.sampleRate = 48_000; config.channelCount = 2; config.excludesCurrentProcessAudio = true
+        let separateSound = audio && id == 0 && lidClosed()
+        config.capturesAudio = audio && !separateSound; config.sampleRate = 48_000; config.channelCount = 2; config.excludesCurrentProcessAudio = true
         config.ignoreShadowsSingleWindow = true
         if codec == "h264" { setupEncoder() }
         else { jsonStatus(["type":"video","codec":"jpeg","width":width,"height":height,"fps":fps,"presentation":"fit"]) }
         captureFilter = filter; captureConfig = config
         try await openStream(filter: filter, config: config)
-        if audio { muteMacOutput() }
+        if separateSound {
+            Task { @MainActor in await self.desktopSound.start(filter: filter, output: self) }
+        } else if audio { muteMacOutput() }
         // Input state and watchdog remain serialized on the main queue.
         DispatchQueue.main.async(execute: DispatchWorkItem {
             self.watchdog = Timer.scheduledTimer(timeInterval: 0.1, target: self, selector: #selector(self.tick), userInfo: nil, repeats: true)
@@ -453,7 +528,7 @@ final class Engine: NSObject, SCStreamOutput, SCStreamDelegate {
     func openStream(filter: SCContentFilter, config: SCStreamConfiguration) async throws {
         let next = SCStream(filter: filter, configuration: config, delegate: self)
         try next.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "MAC-DOW.capture", qos: .userInteractive))
-        if audio { try next.addStreamOutput(self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "mac-lan.audio", qos: .userInteractive)) }
+        if config.capturesAudio { try next.addStreamOutput(self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "mac-lan.audio", qos: .userInteractive)) }
         adopt(next)
         try await next.startCapture()
     }

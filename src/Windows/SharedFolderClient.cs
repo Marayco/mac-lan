@@ -10,6 +10,10 @@ using MacDow.Core;
 
 namespace MacDow.Windows;
 
+internal sealed record AfterEffectsBundleReceipt(string BundleName,string BundleDir,string ProjectFile,int CopiedClips,IReadOnlyList<string> Missing);
+internal sealed record AfterEffectsProjectItem(string Name,string Path,string Folder,long Bytes,DateTimeOffset Modified,bool Active,bool Bundled,string BundlePath);
+internal sealed record AfterEffectsScanResult(IReadOnlyList<AfterEffectsProjectItem> Projects,string ActiveProject,bool AeRunning,int AeInstances);
+
 // Reads the Mac's Desktop/mac-lan folder over the paired, certificate-pinned transfer
 // connection. Requests carry top-level item names only, never paths.
 internal sealed class SharedFolderClient : IDisposable
@@ -88,6 +92,161 @@ internal sealed class SharedFolderClient : IDisposable
         using var response=await client.SendAsync(request,linked.Token);
         if(OlderMac(response))throw new IOException("Update mac-lan on your Mac to open its shared folder from here.");
         if(!response.IsSuccessStatusCode)throw new IOException(await Problem(response,linked.Token));
+    }
+
+    // Launches or focuses Adobe After Effects on the paired Mac (after swiftly closing heavy background apps).
+    public async Task<(string App,IReadOnlyList<string> Closed)> OpenAfterEffectsAsync(CancellationToken token)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,target.SessionEnded);linked.CancelAfter(TimeSpan.FromSeconds(20));
+        using var request=Request(HttpMethod.Post,"/app/after-effects",null);
+        using var response=await client.SendAsync(request,linked.Token);
+        if(OlderMac(response))throw new IOException("Update mac-lan on your Mac to open After Effects from here.");
+        if(!response.IsSuccessStatusCode)throw new IOException(await Problem(response,linked.Token));
+        string appName="Adobe After Effects";
+        var closed=new List<string>();
+        try
+        {
+            using var json=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(linked.Token));
+            if(json.RootElement.TryGetProperty("app",out var app)&&app.ValueKind==JsonValueKind.String&&app.GetString() is {Length:>0} name)appName=name;
+            if(json.RootElement.TryGetProperty("closed",out var list)&&list.ValueKind==JsonValueKind.Array)
+                foreach(var entry in list.EnumerateArray())
+                    if(entry.GetString() is {Length:>0} item)closed.Add(item);
+        }
+        catch(JsonException){}
+        return (appName,closed);
+    }
+
+    // Scans the MacBook for .aep/.aet/.aepx projects across Desktop, Documents, Movies and Downloads.
+    public async Task<AfterEffectsScanResult> ListAfterEffectsProjectsAsync(CancellationToken token)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,target.SessionEnded);linked.CancelAfter(TimeSpan.FromSeconds(30));
+        using var request=Request(HttpMethod.Get,"/app/after-effects/projects",null);
+        using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,linked.Token);
+        if(OlderMac(response))throw new IOException("Update mac-lan on your Mac to scan After Effects projects.");
+        if(!response.IsSuccessStatusCode)throw new IOException(await Problem(response,linked.Token));
+        byte[] data=await response.Content.ReadAsByteArrayAsync(linked.Token);
+        return ParseAfterEffectsScan(data);
+    }
+
+    internal static IReadOnlyList<AfterEffectsProjectItem> ParseAfterEffectsProjects(byte[] data)=>ParseAfterEffectsScan(data).Projects;
+
+    internal static AfterEffectsScanResult ParseAfterEffectsScan(byte[] data)
+    {
+        try
+        {
+            using var json=JsonDocument.Parse(data);var root=json.RootElement;var items=new List<AfterEffectsProjectItem>();
+            string activeProject=root.TryGetProperty("activeProject",out var ap)&&ap.ValueKind==JsonValueKind.String?ap.GetString()??"":"";
+            bool aeRunning=root.TryGetProperty("aeRunning",out var ar)&&ar.ValueKind==JsonValueKind.True;
+            int aeInstances=root.TryGetProperty("aeInstances",out var ai)&&ai.ValueKind==JsonValueKind.Number?ai.GetInt32():(aeRunning?1:0);
+            if(!root.TryGetProperty("projects",out var list)||list.ValueKind==JsonValueKind.Null)return new(items,activeProject,aeRunning,aeInstances);
+            if(list.ValueKind!=JsonValueKind.Array)throw new IOException("Your Mac returned an invalid After Effects project list.");
+            foreach(var entry in list.EnumerateArray())
+            {
+                string name=entry.TryGetProperty("name",out var n)&&n.ValueKind==JsonValueKind.String?n.GetString()??"":"";
+                string path=entry.TryGetProperty("path",out var p)&&p.ValueKind==JsonValueKind.String?p.GetString()??"":"";
+                if(name.Length==0||path.Length==0)continue;
+                string folder=entry.TryGetProperty("folder",out var f)&&f.ValueKind==JsonValueKind.String?f.GetString()??"":"";
+                long bytes=entry.TryGetProperty("bytes",out var b)&&b.ValueKind==JsonValueKind.Number?b.GetInt64():0;
+                var modified=entry.TryGetProperty("modified",out var m)&&m.TryGetDateTimeOffset(out var dt)?dt:DateTimeOffset.MinValue;
+                bool active=entry.TryGetProperty("active",out var a)&&a.ValueKind==JsonValueKind.True;
+                bool bundled=entry.TryGetProperty("bundled",out var bd)&&bd.ValueKind==JsonValueKind.True;
+                string bundlePath=entry.TryGetProperty("bundlePath",out var bp)&&bp.ValueKind==JsonValueKind.String?bp.GetString()??"":"";
+                items.Add(new(name,path,folder,Math.Max(0,bytes),modified,active,bundled,bundlePath));
+            }
+            return new(items,activeProject,aeRunning,aeInstances);
+        }
+        catch(Exception e)when(e is JsonException or InvalidOperationException or FormatException)
+        {throw new IOException("Your Mac returned an invalid After Effects project list.",e);}
+    }
+
+    // Creates a fresh After Effects project on the paired Mac (with swift Mac cleanup and optional named folder + Footage/).
+    public async Task<(string App,string ProjectPath,IReadOnlyList<string> Closed)> CreateNewAfterEffectsProjectAsync(string? name,bool closeCurrent,CancellationToken token)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,target.SessionEnded);linked.CancelAfter(TimeSpan.FromSeconds(45));
+        using var request=Request(HttpMethod.Post,"/app/after-effects/new-project",null);
+        request.Content=new StringContent(JsonSerializer.Serialize(new{name=name??"",closeCurrent}),Encoding.UTF8,"application/json");
+        using var response=await client.SendAsync(request,linked.Token);
+        if(OlderMac(response))throw new IOException("Update mac-lan on your Mac to start new projects from here.");
+        if(!response.IsSuccessStatusCode)throw new IOException(await Problem(response,linked.Token));
+        string appName="Adobe After Effects",projectPath="";var closed=new List<string>();
+        try
+        {
+            using var json=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(linked.Token));
+            if(json.RootElement.TryGetProperty("app",out var app)&&app.ValueKind==JsonValueKind.String&&app.GetString() is {Length:>0} a)appName=a;
+            if(json.RootElement.TryGetProperty("projectPath",out var pp)&&pp.ValueKind==JsonValueKind.String)projectPath=pp.GetString()??"";
+            if(json.RootElement.TryGetProperty("closed",out var list)&&list.ValueKind==JsonValueKind.Array)
+                foreach(var entry in list.EnumerateArray())
+                    if(entry.GetString() is {Length:>0} item)closed.Add(item);
+        }
+        catch(JsonException){}
+        return (appName,projectPath,closed);
+    }
+
+    // Launches or focuses a specific .aep project on the paired Mac (with swift Mac cleanup).
+    public async Task<(string App,IReadOnlyList<string> Closed)> OpenAfterEffectsProjectAsync(string projectPath,bool closeCurrent,CancellationToken token)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,target.SessionEnded);linked.CancelAfter(TimeSpan.FromSeconds(45));
+        using var request=Request(HttpMethod.Post,"/app/after-effects/open-project",null);
+        request.Content=new StringContent(JsonSerializer.Serialize(new{projectPath,closeCurrent}),Encoding.UTF8,"application/json");
+        using var response=await client.SendAsync(request,linked.Token);
+        if(OlderMac(response))throw new IOException("Update mac-lan on your Mac to open projects from here.");
+        if(!response.IsSuccessStatusCode)throw new IOException(await Problem(response,linked.Token));
+        string appName="Adobe After Effects";var closed=new List<string>();
+        try
+        {
+            using var json=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(linked.Token));
+            if(json.RootElement.TryGetProperty("app",out var app)&&app.ValueKind==JsonValueKind.String&&app.GetString() is {Length:>0} name)appName=name;
+            if(json.RootElement.TryGetProperty("closed",out var list)&&list.ValueKind==JsonValueKind.Array)
+                foreach(var entry in list.EnumerateArray())
+                    if(entry.GetString() is {Length:>0} item)closed.Add(item);
+        }
+        catch(JsonException){}
+        return (appName,closed);
+    }
+
+    // Reveals a project or bundle folder in Finder on the Mac (or opens Desktop/AE Drive Bundles when path is empty).
+    public async Task RevealAfterEffectsPathAsync(string? path,CancellationToken token)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,target.SessionEnded);linked.CancelAfter(TimeSpan.FromSeconds(10));
+        using var request=Request(HttpMethod.Post,"/app/after-effects/reveal",null);
+        request.Content=new StringContent(JsonSerializer.Serialize(new{path=path??""}),Encoding.UTF8,"application/json");
+        using var response=await client.SendAsync(request,linked.Token);
+        if(OlderMac(response))throw new IOException("Update mac-lan on your Mac to reveal bundles from here.");
+        if(!response.IsSuccessStatusCode)throw new IOException(await Problem(response,linked.Token));
+    }
+
+    // Collects the active (or specified) After Effects project file and all referenced clips into one folder on the Mac.
+    public async Task<AfterEffectsBundleReceipt> BundleAfterEffectsAsync(string? projectPath,string destination,CancellationToken token)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,target.SessionEnded);linked.CancelAfter(TimeSpan.FromMinutes(10));
+        using var request=Request(HttpMethod.Post,"/app/after-effects/bundle",null);
+        request.Content=new StringContent(JsonSerializer.Serialize(new{projectPath=projectPath??"",destination=string.IsNullOrEmpty(destination)?"drive":destination}),Encoding.UTF8,"application/json");
+        using var response=await client.SendAsync(request,linked.Token);
+        if(OlderMac(response))throw new IOException("Update mac-lan on your Mac to bundle After Effects projects.");
+        if(!response.IsSuccessStatusCode)throw new IOException(await Problem(response,linked.Token));
+        byte[] data=await response.Content.ReadAsByteArrayAsync(linked.Token);
+        return ParseBundleReceipt(data);
+    }
+
+    internal static AfterEffectsBundleReceipt ParseBundleReceipt(byte[] data)
+    {
+        try
+        {
+            using var json=JsonDocument.Parse(data);var root=json.RootElement;
+            if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("ok",out var ok)||ok.ValueKind!=JsonValueKind.True)
+                throw new IOException("Your Mac returned an invalid project bundle response.");
+            string bundleName=root.TryGetProperty("bundleName",out var bn)&&bn.ValueKind==JsonValueKind.String?bn.GetString()??"":"Project Bundle";
+            string bundleDir=root.TryGetProperty("bundleDir",out var bd)&&bd.ValueKind==JsonValueKind.String?bd.GetString()??"":"";
+            string projectFile=root.TryGetProperty("projectFile",out var pf)&&pf.ValueKind==JsonValueKind.String?pf.GetString()??"":"";
+            int copied=root.TryGetProperty("copiedClips",out var cc)&&cc.ValueKind==JsonValueKind.Number?cc.GetInt32():0;
+            var missing=new List<string>();
+            if(root.TryGetProperty("missing",out var miss)&&miss.ValueKind==JsonValueKind.Array)
+                foreach(var entry in miss.EnumerateArray())
+                    if(entry.GetString() is {Length:>0} name)missing.Add(name);
+            return new(bundleName,bundleDir,projectFile,copied,missing);
+        }
+        catch(Exception e)when(e is JsonException or InvalidOperationException or FormatException)
+        {throw new IOException("Your Mac returned an invalid project bundle response.",e);}
     }
 
     // Copies one Mac item into root and returns the name it was saved under. Nothing appears

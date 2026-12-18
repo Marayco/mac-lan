@@ -24,7 +24,8 @@ DesktopWindow Window(int handle,string monitor,int x=-1800,int y=100,int width=8
     layout.Activate("mac",monitors);
     Check(desktop.Current[1].Placement is SyntheticPlacement{State:"maximized"}&&desktop.Current[2].Placement is SyntheticPlacement{State:"minimized"},"relocation preserves each window's native state data");
     Check(desktop.Current[2].MonitorId=="mac","already minimized apps stay minimized in place until the user restores them");
-    desktop.Current[3]=Window(3,"mac");layout.Activate("mac",monitors);
+    desktop.Current[3]=Window(3,"mac");
+    Check(layout.Activate("mac",monitors),"An incoming Windows app has another display, so the MacBook tab stays selected");
     Check(desktop.Current[3].MonitorId=="pc","new windows appearing behind an open MacBook tab move too");
     desktop.Current.Remove(3);layout.Restore();
     Check(original.All(w=>desktop.Current[w.Handle]==w),"restoration preserves normal bounds and minimized/maximized placement data");
@@ -73,7 +74,8 @@ DesktopWindow Window(int handle,string monitor,int x=-1800,int y=100,int width=8
 }
 {
     var desktop=new SyntheticDesktop(Window(1,"mac"));var layout=new DesktopWorkspace(desktop);var original=desktop.Current[1];
-    layout.Activate("mac",new[]{source});layout.Activate("missing",monitors);layout.Restore();
+    Check(!layout.Activate("mac",new[]{source}),"An incoming Windows app can surface on the only display");
+    layout.Activate("missing",monitors);layout.Restore();
     Check(desktop.Current[1]==original,"single-monitor and unavailable-source layouts leave windows untouched");
     desktop.RefuseMove=true;layout.Activate("mac",monitors);desktop.RefuseMove=false;
     desktop.Current[1]=Window(1,"mac",-1600);var manual=desktop.Current[1];layout.Restore();
@@ -107,9 +109,18 @@ DesktopWindow Window(int handle,string monitor,int x=-1800,int y=100,int width=8
         Check(new BarPreferencesStore(path).LoadMatchDisplay()&&new BarPreferencesStore(path).LoadAutoHide(),"the display-fit choice persists without changing auto-hide");
         store.SaveAutoHide(true);
         Check(new BarPreferencesStore(path).LoadMatchDisplay(),"changing auto-hide keeps the display-fit choice");
+        Check(!new BarPreferencesStore(path).LoadInsecureAutoApprove(),"INSECURE automatic approvals are off unless turned on");
+        store.SaveInsecureAutoApprove(true);
+        Check(new BarPreferencesStore(path).LoadInsecureAutoApprove()&&new BarPreferencesStore(path).LoadMatchDisplay(),"INSECURE stays on after recreating the store without changing the display fit");
+        store.SaveMatchDisplay(false);
+        Check(new BarPreferencesStore(path).LoadInsecureAutoApprove()&&!new BarPreferencesStore(path).LoadMatchDisplay(),"changing the display fit keeps INSECURE as chosen");
+        store.SaveInsecureAutoApprove(false);
+        Check(!new BarPreferencesStore(path).LoadInsecureAutoApprove()&&new BarPreferencesStore(path).LoadAutoHide(),"turning INSECURE off persists without changing auto-hide");
+        File.WriteAllText(path,"{\"AutoHide\":true,\"MatchDisplay\":true}");
+        Check(!store.LoadInsecureAutoApprove()&&store.LoadAutoHide()&&store.LoadMatchDisplay(),"preferences saved before INSECURE existed keep automatic approvals off");
         File.WriteAllText(neighbor,"preserve");store.SaveAutoHide(false);
         Check(!new BarPreferencesStore(path).LoadAutoHide()&&File.ReadAllText(neighbor)=="preserve","turning auto-hide off persists without changing neighboring settings");
-        File.WriteAllText(path,"not json");Check(!store.LoadAutoHide(),"damaged bar preferences fall back to a visible recoverable bar");
+        File.WriteAllText(path,"not json");Check(!store.LoadAutoHide()&&!store.LoadInsecureAutoApprove(),"damaged bar preferences fall back to a visible bar with approvals asked");
     }
     finally{if(File.Exists(path))File.Delete(path);if(File.Exists(neighbor))File.Delete(neighbor);if(Directory.Exists(directory))Directory.Delete(directory);}
 }

@@ -6,40 +6,62 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Shared folder</title>
 <style>
+/* A dark-mode macOS window: unified toolbar, traffic lights, Finder-style list. */
 :root{
-  --bg:#17181b;--raised:#1f2125;--sunk:#121315;--line:#2c2f35;--line-strong:#3a3e46;
-  --ink:#eceef1;--muted:#8d929b;--faint:#5d626b;
-  --accent:#4b8dff;--accent-soft:rgba(75,141,255,.14);--accent-line:rgba(75,141,255,.55);
-  --ok:#5cc49b;--warn:#f0a54a;--bad:#ff7a70;
-  --radius-lg:14px;--radius:9px;--radius-sm:6px;
+  --window:#1e1e1e;--toolbar:#2b2b2b;--toolbar-edge:#000;--group:#262626;--field:#323232;
+  --label:rgba(255,255,255,.88);--secondary:rgba(255,255,255,.55);--tertiary:rgba(255,255,255,.28);
+  --separator:rgba(255,255,255,.09);--stripe:rgba(255,255,255,.035);--hover:rgba(255,255,255,.06);
+  --accent:#0a84ff;--accent-soft:rgba(10,132,255,.16);--green:#30d158;--orange:#ff9f0a;--red:#ff453a;
+  --close:#ff5f57;--close-edge:#e0443e;--minimize:#febc2e;--minimize-edge:#dea123;--zoom:#28c840;--zoom-edge:#1aab29;
+  --font:-apple-system,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-display:-apple-system,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;user-select:none;overflow:hidden}
+body{background:var(--window);color:var(--label);font:13px/1.4 var(--font);-webkit-font-smoothing:antialiased;user-select:none;overflow:hidden;cursor:default}
 button{font:inherit;color:inherit}
-.app{display:grid;grid-template-rows:auto auto auto 1fr auto;height:100%;padding:22px 24px 16px;gap:16px}
+.window{display:grid;grid-template-rows:auto 1fr auto;height:100%}
 
-/* Header */
-.head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
-h1{font:600 24px/1.15 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;margin:0 0 4px;letter-spacing:-.01em}
-.sub{color:var(--muted);margin:0}
-.link-state{display:flex;align-items:center;gap:8px;white-space:nowrap;color:var(--muted);font-size:13px;padding:6px 10px 6px 9px;border:1px solid var(--line);border-radius:999px;background:var(--raised)}
-.link-state i{width:8px;height:8px;border-radius:50%;background:var(--faint)}
-.link-state.on i{background:var(--ok);box-shadow:0 0 0 3px rgba(92,196,155,.16)}
-.link-state.on{color:var(--ink)}
+/* Title bar and toolbar in one strip */
+.titlebar{display:flex;align-items:center;gap:14px;height:52px;padding:0 14px 0 20px;background:var(--toolbar);border-bottom:1px solid var(--toolbar-edge);box-shadow:inset 0 -1px 0 rgba(255,255,255,.04)}
+.lights{display:flex;gap:8px;flex:none}
+.light{width:12px;height:12px;border-radius:50%;border:.5px solid;padding:0;display:grid;place-items:center;cursor:default}
+.light svg{width:8px;height:8px;opacity:0;stroke:rgba(0,0,0,.6);stroke-width:1.4;stroke-linecap:round;fill:none}
+.lights:hover .light svg,.lights:focus-within .light svg{opacity:1}
+.light.close{background:var(--close);border-color:var(--close-edge)}
+.light.minimize{background:var(--minimize);border-color:var(--minimize-edge)}
+.light.zoom{background:var(--zoom);border-color:var(--zoom-edge)}
+.light:active{filter:brightness(.8)}
+.inactive .light{background:#4a4a4a;border-color:#3d3d3d}
+.inactive .lights:hover .light.close{background:var(--close);border-color:var(--close-edge)}
+.inactive .lights:hover .light.minimize{background:var(--minimize);border-color:var(--minimize-edge)}
+.inactive .lights:hover .light.zoom{background:var(--zoom);border-color:var(--zoom-edge)}
+.title{min-width:0;flex:1;padding-left:4px}
+.title b{display:block;font:600 15px/1.2 var(--font-display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title small{display:block;font-size:11px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inactive .title,.inactive .link-state{opacity:.55}
+.link-state{display:flex;align-items:center;gap:6px;color:var(--secondary);font-size:12px;white-space:nowrap}
+.link-state i{width:7px;height:7px;border-radius:50%;background:var(--tertiary)}
+.link-state.on i{background:var(--green)}
+.tool{width:30px;height:26px;border-radius:6px;border:0;background:transparent;display:grid;place-items:center;color:var(--secondary)}
+.tool:hover{background:var(--hover);color:var(--label)}
+.tool svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.tool.on{color:var(--accent)}
+.tool.on svg{fill:currentColor;fill-opacity:.2}
 
-/* The bridge: this PC on the left, the Mac on the right, the drop target between them */
-.bridge{position:relative;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--sunk);padding:18px 20px 16px;transition:border-color .15s,background .15s}
+/* Content */
+.content{min-height:0;display:flex;flex-direction:column;gap:14px;padding:16px 20px 0}
+.bridge{position:relative;border-radius:10px;background:var(--group);border:.5px solid var(--separator);padding:16px 18px 14px;transition:background .15s,border-color .15s}
 .ends{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px}
-.end{display:flex;align-items:center;gap:11px;min-width:0}
+.end{display:flex;align-items:center;gap:10px;min-width:0}
 .end.mac{flex-direction:row-reverse;text-align:right}
-.tile{width:44px;height:44px;border-radius:11px;background:var(--raised);border:1px solid var(--line-strong);display:grid;place-items:center;flex:none}
-.tile svg{width:24px;height:24px;stroke:var(--ink);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.end b{display:block;font-weight:600;font-size:14px}
-.end small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
-.wire{position:relative;height:2px;background:repeating-linear-gradient(90deg,var(--line-strong) 0 6px,transparent 6px 12px);border-radius:2px;min-width:40px}
-.wire::after{content:"";position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left:7px solid var(--line-strong);border-right:0}
+.tile{width:40px;height:40px;border-radius:9px;background:linear-gradient(#3a3a3c,#2c2c2e);border:.5px solid rgba(255,255,255,.12);box-shadow:0 1px 2px rgba(0,0,0,.4);display:grid;place-items:center;flex:none}
+.tile svg{width:22px;height:22px;stroke:var(--label);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.end b{display:block;font-weight:600}
+.end small{display:block;color:var(--secondary);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px}
+.wire{position:relative;height:2px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.18) 0 5px,transparent 5px 10px);min-width:40px}
+.wire::after{content:"";position:absolute;right:-1px;top:-4px;border:5px solid transparent;border-left:7px solid rgba(255,255,255,.18);border-right:0}
 .pulse{position:absolute;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--accent);opacity:0}
 .moving .pulse{animation:travel 1.4s linear infinite}
 .moving .pulse:nth-child(2){animation-delay:.47s}
@@ -47,122 +69,142 @@ h1{font:600 24px/1.15 "Segoe UI Variable Display","Segoe UI",system-ui,sans-seri
 .moving.back .pulse{animation-name:travel-back}
 @keyframes travel{0%{left:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{left:calc(100% - 8px);opacity:0}}
 @keyframes travel-back{0%{left:calc(100% - 8px);opacity:0}12%{opacity:1}88%{opacity:1}100%{left:0;opacity:0}}
-.drop-line{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:16px;color:var(--muted)}
-.drop-line .key{color:var(--faint);font-size:12px}
-.dragging .bridge{border-color:var(--accent-line);background:var(--accent-soft)}
-.dragging .wire{background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 12px)}
+.drop-line{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:14px;color:var(--secondary)}
+.drop-line .key{color:var(--tertiary);font-size:11px}
+.dragging .bridge{background:var(--accent-soft);border-color:var(--accent)}
+.dragging .wire{background:repeating-linear-gradient(90deg,var(--accent) 0 5px,transparent 5px 10px)}
 .dragging .wire::after{border-left-color:var(--accent)}
-.release{display:none;position:absolute;inset:0;border-radius:var(--radius-lg);place-items:center;font:600 17px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;color:var(--ink);background:rgba(23,24,27,.55);pointer-events:none}
+.release{display:none;position:absolute;inset:0;border-radius:10px;place-items:center;font:600 16px/1.2 var(--font-display);background:rgba(30,30,30,.6);pointer-events:none}
 .dragging .release{display:grid}
 
-/* Buttons */
-.btn{border:1px solid var(--line-strong);background:var(--raised);border-radius:var(--radius-sm);padding:6px 12px;cursor:pointer;line-height:1.3}
-.btn:hover{background:#262930;border-color:#474c55}
-.btn:active{transform:translateY(1px)}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-.btn.primary:hover{background:#5d99ff}
-.btn.quiet{border-color:transparent;background:transparent;color:var(--muted);padding:4px 8px}
-.btn.quiet:hover{color:var(--ink);background:var(--raised)}
-.btn:disabled{opacity:.45;cursor:default;transform:none}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* macOS push buttons */
+.btn{height:24px;padding:0 11px;border-radius:6px;border:0;background:rgba(255,255,255,.16);box-shadow:inset 0 .5px 0 rgba(255,255,255,.18),0 .5px 1px rgba(0,0,0,.4);line-height:24px;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.2)}
+.btn:active{background:rgba(255,255,255,.26)}
+.btn.primary{background:linear-gradient(#2f8fff,#0a74f0);color:#fff;box-shadow:inset 0 .5px 0 rgba(255,255,255,.3),0 .5px 1px rgba(0,0,0,.4)}
+.btn.primary:active{background:#0a68d8}
+.btn.plain{background:transparent;box-shadow:none;color:var(--accent);padding:0 6px}
+.btn.plain:hover{background:var(--hover)}
+.btn:disabled{opacity:.4}
+:focus-visible{outline:3px solid rgba(10,132,255,.6);outline-offset:1px}
 
-/* Messages */
-.message{display:none;border-radius:var(--radius);padding:8px 12px;font-size:13px;background:rgba(240,165,74,.1);color:#f5c48a;border:1px solid rgba(240,165,74,.25)}
+.message{display:none;border-radius:8px;padding:7px 11px;font-size:12px;background:rgba(255,159,10,.12);color:#ffc266;border:.5px solid rgba(255,159,10,.3)}
 .message.show{display:block}
-.message.info{background:var(--accent-soft);border-color:rgba(75,141,255,.3);color:#b9d1ff}
+.message.info{background:var(--accent-soft);border-color:rgba(10,132,255,.35);color:#8ec5ff}
 
-/* Lists */
-.lists{min-height:0;display:flex;flex-direction:column;gap:14px;overflow:auto;margin:0 -8px;padding:0 8px}
-.section-head{display:flex;justify-content:space-between;align-items:baseline;color:var(--muted);font-size:13px;margin:0 0 6px;padding:0 4px}
-.section-head h2{font-size:13px;font-weight:600;color:var(--ink);margin:0}
-.rows{border-top:1px solid var(--line)}
-.row{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--line);min-height:46px}
-.row .icon svg{width:20px;height:20px;fill:none;stroke:var(--muted);stroke-width:1.5;stroke-linejoin:round}
-.row.folder .icon svg{stroke:#8db4ff}
+/* Finder-style lists */
+.lists{min-height:0;flex:1;display:flex;flex-direction:column;gap:12px;overflow:auto;margin:0 -10px;padding:0 10px 12px}
+.lists::-webkit-scrollbar{width:11px}
+.lists::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:6px;border:3px solid transparent;background-clip:padding-box}
+.head{display:flex;justify-content:space-between;align-items:baseline;padding:0 8px 4px;font-size:11px;font-weight:600;color:var(--secondary)}
+.head span{font-weight:400;color:var(--tertiary)}
+.row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;min-height:40px}
+.rows .row:nth-child(odd){background:var(--stripe)}
+.rows .row:hover{background:var(--hover)}
+.row:focus{outline:none;background:var(--accent)!important;color:#fff}
+.row:focus .meta,.row:focus .pip{color:rgba(255,255,255,.8)}
+.icon svg{width:20px;height:20px;display:block}
 .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.meta{color:var(--muted);font-size:12px;display:flex;gap:12px}
+.meta{color:var(--secondary);font-size:11px;display:flex;gap:10px}
 .side{display:flex;align-items:center;gap:6px}
 .where{display:flex;gap:4px}
-.pip{font-size:11px;line-height:1;padding:4px 6px;border-radius:5px;border:1px solid var(--line-strong);color:var(--faint)}
-.pip.yes{border-color:transparent;background:#2a3446;color:#b9d1ff}
+.pip{font-size:10px;line-height:1;padding:3px 6px;border-radius:8px;color:var(--tertiary);border:.5px solid var(--separator)}
+.pip.yes{background:rgba(10,132,255,.22);border-color:transparent;color:#a9d3ff}
 .actions{display:none;gap:2px}
 .row:hover .actions,.row:focus-within .actions{display:flex}
 .row:hover .where,.row:focus-within .where{display:none}
-.badge{font-size:11px;color:var(--ok)}
-.job .bar{grid-column:2 / 4;height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:-2px}
-.job .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
-.job.failed .bar i{background:var(--bad)}
-.job.failed .meta{color:var(--bad)}
-.job .dir{font-size:12px;color:var(--muted)}
-.empty{padding:26px 4px;color:var(--muted);text-align:center}
+.badge{color:var(--green)}
+.job .bar{grid-column:2 / 4;height:4px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden;margin:-2px 0 2px}
+.job .bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:2px;transition:width .2s}
+.job.failed .bar i{background:var(--red)}
+.job.failed .meta{color:var(--red)}
+.dir{font-size:11px;color:var(--tertiary)}
+.empty{padding:26px 8px;color:var(--secondary);text-align:center}
 
-/* Footer */
-.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px}
-.toggles{display:flex;flex-direction:column;gap:6px}
-.toggle{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;cursor:pointer}
-.toggle input{appearance:none;width:30px;height:17px;border-radius:9px;background:var(--line-strong);position:relative;margin:0;cursor:pointer;transition:background .15s;flex:none}
-.toggle input::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:left .15s}
+/* Bottom bar */
+.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 20px 12px;border-top:.5px solid var(--separator);background:var(--window)}
+.toggles{display:flex;flex-direction:column;gap:5px}
+.toggle{display:flex;align-items:center;gap:8px;color:var(--secondary);font-size:12px}
+.toggle input{appearance:none;width:26px;height:15px;border-radius:8px;background:rgba(255,255,255,.2);position:relative;margin:0;transition:background .15s;flex:none}
+.toggle input::after{content:"";position:absolute;top:1.5px;left:1.5px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.4);transition:left .15s}
 .toggle input:checked{background:var(--accent)}
-.toggle input:checked::after{left:15px}
-.toggle:hover{color:var(--ink)}
-.buttons{display:flex;gap:6px;flex-wrap:wrap}
+.toggle input:checked::after{left:12.5px}
+.buttons{display:flex;gap:8px;flex-wrap:wrap}
 
-@media (max-width:620px){
-  .app{padding:16px;gap:12px}
+/* Invisible window edges for resizing */
+.edge{position:fixed;z-index:10}
+.edge.left{left:0;top:6px;bottom:6px;width:5px;cursor:ew-resize}
+.edge.right{right:0;top:6px;bottom:6px;width:5px;cursor:ew-resize}
+.edge.top{top:0;left:6px;right:6px;height:4px;cursor:ns-resize}
+.edge.bottom{bottom:0;left:6px;right:6px;height:5px;cursor:ns-resize}
+.edge.top-left{left:0;top:0;width:8px;height:8px;cursor:nwse-resize}
+.edge.top-right{right:0;top:0;width:8px;height:8px;cursor:nesw-resize}
+.edge.bottom-left{left:0;bottom:0;width:8px;height:8px;cursor:nesw-resize}
+.edge.bottom-right{right:0;bottom:0;width:8px;height:8px;cursor:nwse-resize}
+.maximized .edge{display:none}
+
+@media (max-width:600px){
+  .content{padding:12px 14px 0}.foot{padding:10px 14px 12px}
   .end small{max-width:110px}
-  .head{flex-direction:column}
+  .link-state span{display:none}
   .meta .when{display:none}
 }
 @media (prefers-reduced-motion:reduce){
   .moving .pulse{animation:none;opacity:1;left:calc(50% - 4px)}
   .moving .pulse:nth-child(n+2){display:none}
-  .btn:active{transform:none}
 }
 </style>
 </head>
 <body>
-<div class="app">
-  <header class="head">
-    <div>
-      <h1>Shared folder</h1>
-      <p class="sub">Anything in here is on both computers.</p>
+<div class="window">
+  <header class="titlebar" id="titlebar">
+    <div class="lights" id="lights">
+      <button class="light close" id="close" aria-label="Close" title="Close"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></button>
+      <button class="light minimize" id="minimize" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></button>
+      <button class="light zoom" id="zoom" aria-label="Zoom" title="Zoom"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></button>
     </div>
+    <div class="title"><b>Shared folder</b><small>Anything in here is on both computers</small></div>
     <div class="link-state" id="link"><i></i><span id="link-text">Not connected</span></div>
+    <button class="tool on" id="pin" aria-pressed="true" title="Keep this window on top">
+      <svg viewBox="0 0 16 16"><path d="M10.2 1.8l4 4-2.3.9-2.6 2.6.3 3.1-1.2 1.2-2.6-2.6-3.3 3.3M5.8 7.8L3.2 5.2l1.2-1.2 3.1.3 2.6-2.6z"/></svg>
+    </button>
   </header>
 
-  <section class="bridge" id="bridge" aria-label="Drop files to send them to your Mac">
-    <div class="ends">
-      <div class="end pc">
-        <div class="tile"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></div>
-        <div><b>This PC</b><small id="pc-path">Desktop\mac-lan</small></div>
+  <main class="content">
+    <section class="bridge" id="bridge" aria-label="Drop files to send them to your Mac">
+      <div class="ends">
+        <div class="end pc">
+          <div class="tile"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></div>
+          <div><b>This PC</b><small id="pc-path">Desktop\mac-lan</small></div>
+        </div>
+        <div class="wire" id="wire"><span class="pulse"></span><span class="pulse"></span><span class="pulse"></span></div>
+        <div class="end mac">
+          <div class="tile"><svg viewBox="0 0 24 24"><path d="M5 6.5A1.5 1.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5V16H5z"/><path d="M2.5 16h19l-1 2.2a1.5 1.5 0 0 1-1.4.8H4.9a1.5 1.5 0 0 1-1.4-.8z"/></svg></div>
+          <div><b id="mac-name">Mac</b><small>Desktop/mac-lan</small></div>
+        </div>
       </div>
-      <div class="wire" id="wire"><span class="pulse"></span><span class="pulse"></span><span class="pulse"></span></div>
-      <div class="end mac">
-        <div class="tile"><svg viewBox="0 0 24 24"><path d="M5 6.5A1.5 1.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5V16H5z"/><path d="M2.5 16h19l-1 2.2a1.5 1.5 0 0 1-1.4.8H4.9a1.5 1.5 0 0 1-1.4-.8z"/></svg></div>
-        <div><b id="mac-name">Mac</b><small>Desktop/mac-lan</small></div>
+      <div class="drop-line">
+        <span>Drop files or folders anywhere in this window, or</span>
+        <button class="btn primary" id="pick-files">Choose Files…</button>
+        <button class="btn" id="pick-folder">Choose Folder…</button>
+        <span class="key">Ctrl+V pastes copied files</span>
       </div>
-    </div>
-    <div class="drop-line">
-      <span>Drop files or folders anywhere in this window, or</span>
-      <button class="btn primary" id="pick-files">Choose files</button>
-      <button class="btn" id="pick-folder">Choose folder</button>
-      <span class="key">Ctrl+V pastes copied files</span>
-    </div>
-    <div class="release" id="release">Release to send to your Mac</div>
-  </section>
-
-  <div class="message" id="message" role="status" aria-live="polite"></div>
-
-  <div class="lists">
-    <section id="jobs-section" hidden>
-      <div class="section-head"><h2>Transfers</h2><span id="jobs-count"></span></div>
-      <div class="rows" id="jobs"></div>
+      <div class="release">Release to send to your Mac</div>
     </section>
-    <section>
-      <div class="section-head"><h2>In the folder</h2><span id="items-count"></span></div>
-      <div class="rows" id="items"></div>
-    </section>
-  </div>
+
+    <div class="message" id="message" role="status" aria-live="polite"></div>
+
+    <div class="lists">
+      <section id="jobs-section" hidden>
+        <div class="head">Transfers<span id="jobs-count"></span></div>
+        <div class="rows" id="jobs"></div>
+      </section>
+      <section>
+        <div class="head">In the folder<span id="items-count"></span></div>
+        <div class="rows" id="items"></div>
+      </section>
+    </div>
+  </main>
 
   <footer class="foot">
     <div class="toggles">
@@ -170,25 +212,30 @@ h1{font:600 24px/1.15 "Segoe UI Variable Display","Segoe UI",system-ui,sans-seri
       <label class="toggle"><input type="checkbox" id="sendto"> Add "Send to &gt; Mac" to File Explorer</label>
     </div>
     <div class="buttons">
-      <button class="btn" id="open-pc">Open on this PC</button>
+      <button class="btn" id="open-pc">Open on This PC</button>
       <button class="btn" id="open-mac">Open on Mac</button>
-      <button class="btn quiet" id="advanced" title="Browse any folder on either computer">Advanced…</button>
+      <button class="btn plain" id="advanced" title="Browse any folder on either computer">Advanced…</button>
     </div>
   </footer>
 </div>
+<div class="edge left" data-edge="left"></div><div class="edge right" data-edge="right"></div>
+<div class="edge top" data-edge="top"></div><div class="edge bottom" data-edge="bottom"></div>
+<div class="edge top-left" data-edge="top-left"></div><div class="edge top-right" data-edge="top-right"></div>
+<div class="edge bottom-left" data-edge="bottom-left"></div><div class="edge bottom-right" data-edge="bottom-right"></div>
 <script>
 "use strict";
 const host=window.chrome&&window.chrome.webview;
 const $=id=>document.getElementById(id);
 const send=(type,extra)=>{if(host)host.postMessage(Object.assign({type},extra||{}));};
+// Finder-like icons: a page with a folded corner, and a blue folder.
 const icons={
-  file:'<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
-  folder:'<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>'
+  file:'<svg viewBox="0 0 20 20"><path d="M5 2h7l4 4v11.5a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V2.5a.5.5 0 0 1 .5-.5z" fill="#e9e9ec"/><path d="M12 2v4h4" fill="#c4c4c9"/></svg>',
+  folder:'<svg viewBox="0 0 20 20"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4H8l1.5 1.5h7A1.5 1.5 0 0 1 18 7v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15.5z" fill="#1f8fe5"/><path d="M2 8h16v7.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15.5z" fill="#4fb0f5"/></svg>'
 };
 function size(bytes,folder){
   if(folder&&!bytes)return "Empty folder";
-  const units=["B","KB","MB","GB","TB"];let value=bytes,unit=0;
-  while(value>=1024&&unit<units.length-1){value/=1024;unit++;}
+  const units=["bytes","KB","MB","GB","TB"];let value=bytes,unit=0;
+  while(value>=1000&&unit<units.length-1){value/=1000;unit++;}
   return (unit===0?value:value.toFixed(value<10?1:0))+" "+units[unit];
 }
 function when(ms,now){
@@ -196,19 +243,25 @@ function when(ms,now){
   if(seconds<60)return "Just now";
   if(seconds<3600)return Math.floor(seconds/60)+" min ago";
   const date=new Date(ms),today=new Date(now);
-  if(date.toDateString()===today.toDateString())return date.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
-  const yesterday=new Date(now-86400000);
-  if(date.toDateString()===yesterday.toDateString())return "Yesterday";
+  const time=date.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+  if(date.toDateString()===today.toDateString())return "Today at "+time;
+  if(date.toDateString()===new Date(now-86400000).toDateString())return "Yesterday at "+time;
   return date.toLocaleDateString([], {month:"short",day:"numeric",year:date.getFullYear()===today.getFullYear()?undefined:"numeric"});
 }
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;}
-function button(text,cls,action,title){const b=el("button","btn "+(cls||""),text);b.addEventListener("click",action);if(title)b.title=title;return b;}
+function button(text,cls,action,title){const b=el("button","btn "+(cls||""),text);b.addEventListener("click",e=>{e.stopPropagation();action();});if(title)b.title=title;return b;}
 
-let state=null,itemsKey="";
+function windowState(w){
+  document.body.classList.toggle("inactive",!w.active);
+  document.body.classList.toggle("maximized",w.maximized);
+  const pin=$("pin");pin.classList.toggle("on",w.keepOnTop);pin.setAttribute("aria-pressed",String(w.keepOnTop));
+  pin.title=w.keepOnTop?"Stop keeping this window on top":"Keep this window on top";
+}
+
+let itemsKey="";
 function render(s){
-  state=s;
-  const link=$("link");link.classList.toggle("on",s.connected);
-  $("link-text").textContent=s.connected?"Connected to "+(s.macName||"your Mac"):"Not connected";
+  $("link").classList.toggle("on",s.connected);
+  $("link-text").textContent=s.connected?(s.macName||"Your Mac"):"Not connected";
   $("mac-name").textContent=s.macName||"Mac";
   $("pc-path").textContent=s.pcPath;$("pc-path").title=s.pcPath;
   $("reveal").checked=s.revealOnSend;$("sendto").checked=s.sendToMenu;
@@ -218,7 +271,7 @@ function render(s){
   if(s.notice){text=s.notice;info=true;}
   else if(s.problem)text=s.problem;
   else if(!s.connected)text="Connect to your Mac in mac-lan. Anything you add now is sent as soon as it connects.";
-  else if(!s.macListing){text="Update mac-lan on your Mac to see its files here. Until then, what you send goes to Downloads/mac-lan on the Mac.";}
+  else if(!s.macListing)text="Update mac-lan on your Mac to see its files here. Until then, what you send goes to Downloads/mac-lan on the Mac.";
   message.textContent=text;message.classList.toggle("show",!!text);message.classList.toggle("info",info);
 
   const running=s.jobs.find(j=>j.running);
@@ -228,17 +281,16 @@ function render(s){
   $("jobs-section").hidden=s.jobs.length===0;
   $("jobs-count").textContent=s.jobs.length>1?s.jobs.length+" items":"";
   for(const job of s.jobs){
-    const row=el("div","row job"+(job.folder?" folder":"")+(job.failed?" failed":""));
+    const row=el("div","row job"+(job.failed?" failed":""));
     const icon=el("div","icon");icon.innerHTML=job.folder?icons.folder:icons.file;
     const middle=el("div");middle.append(el("div","name",job.name));
-    const meta=el("div","meta");
     let detail=job.text||"Waiting";
     if(job.running&&job.total>0&&!job.failed)detail+=" "+Math.floor(100*job.done/job.total)+"%  ("+size(job.done)+" of "+size(job.total)+")";
-    meta.append(el("span","",detail));middle.append(meta);
+    const meta=el("div","meta");meta.append(el("span","",detail));middle.append(meta);
     const side=el("div","side");
     side.append(el("span","dir",job.toMac?"To Mac":"To PC"));
-    if(job.failed)side.append(button("Retry","quiet",()=>send("retry",{id:job.id})));
-    side.append(button(job.running?"Stop":"Remove","quiet",()=>send("cancel",{id:job.id})));
+    if(job.failed)side.append(button("Retry","plain",()=>send("retry",{id:job.id})));
+    side.append(button(job.running?"Stop":"Remove","plain",()=>send("cancel",{id:job.id})));
     row.append(icon,middle,side);
     if(job.running||job.failed){const bar=el("div","bar"),fill=el("i");fill.style.width=(job.failed?100:job.total>0?Math.min(100,100*job.done/job.total):0)+"%";bar.append(fill);row.append(bar);}
     jobs.append(row);
@@ -250,27 +302,39 @@ function render(s){
   $("items-count").textContent=s.items.length?s.items.length+(s.items.length===1?" item":" items"):"";
   if(s.items.length===0){items.append(el("div","empty","Nothing here yet. Drop something above, or put files in "+s.pcPath+" or in Desktop/mac-lan on your Mac."));return;}
   for(const item of s.items){
-    const row=el("div","row"+(item.folder?" folder":""));row.tabIndex=0;
+    const row=el("div","row");row.tabIndex=0;
     const icon=el("div","icon");icon.innerHTML=item.folder?icons.folder:icons.file;
     const middle=el("div");middle.append(el("div","name",item.name));
     const meta=el("div","meta");meta.append(el("span","",size(item.bytes,item.folder)),el("span","when",when(item.modified,s.now)));
     if(item.recent==="to-mac")meta.append(el("span","badge","Sent to Mac"));
     if(item.recent==="from-mac")meta.append(el("span","badge","From Mac"));
     middle.append(meta);
-    const side=el("div","side");
-    const where=el("div","where");
+    const side=el("div","side"),where=el("div","where");
     where.append(el("span","pip"+(item.pc?" yes":""),"PC"));
     if(item.mac!==null)where.append(el("span","pip"+(item.mac?" yes":""),"Mac"));
     where.title=item.mac===null?"On this PC":item.pc&&item.mac?"On both computers":item.pc?"Only on this PC":"Only on the Mac";
     const actions=el("div","actions");
-    if(item.mac)actions.append(button("Show on Mac","quiet",()=>send("show-mac",{name:item.macName})));
-    if(item.pc)actions.append(button("Show on PC","quiet",()=>send("show-pc",{name:item.name})));
-    side.append(where,actions);
-    row.append(icon,middle,side);
+    if(item.mac)actions.append(button("Show on Mac","plain",()=>send("show-mac",{name:item.macName})));
+    if(item.pc)actions.append(button("Show on PC","plain",()=>send("show-pc",{name:item.name})));
+    side.append(where,actions);row.append(icon,middle,side);
     row.addEventListener("dblclick",()=>item.pc?send("show-pc",{name:item.name}):send("show-mac",{name:item.macName}));
     items.append(row);
   }
 }
+
+// Title bar: drag to move, double-click to zoom, like a Mac window.
+let lastDown=0;
+$("titlebar").addEventListener("mousedown",e=>{
+  if(e.button!==0||e.target.closest("button"))return;
+  const now=Date.now();
+  if(now-lastDown<400){lastDown=0;send("window-zoom");return;}
+  lastDown=now;send("window-drag");
+});
+document.querySelectorAll(".edge").forEach(edge=>edge.addEventListener("mousedown",e=>{if(e.button===0){e.preventDefault();send("window-resize",{name:edge.dataset.edge});}}));
+$("close").addEventListener("click",()=>send("window-close"));
+$("minimize").addEventListener("click",()=>send("window-minimize"));
+$("zoom").addEventListener("click",()=>send("window-zoom"));
+$("pin").addEventListener("click",()=>send("keep-on-top",{value:!$("pin").classList.contains("on")}));
 
 // Dropping anywhere in the window sends. The page keeps the drop so the window never opens the file.
 let depth=0;
@@ -283,8 +347,11 @@ document.addEventListener("drop",e=>{
   if(host&&files&&files.length)host.postMessageWithAdditionalObjects({type:"drop"},files);
 });
 document.addEventListener("keydown",e=>{
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="v"){e.preventDefault();send("paste");}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="o"){e.preventDefault();send("pick-files");}
+  const key=e.key.toLowerCase();
+  if(e.ctrlKey&&key==="v"){e.preventDefault();send("paste");}
+  if(e.ctrlKey&&key==="o"){e.preventDefault();send("pick-files");}
+  if(e.ctrlKey&&key==="w"){e.preventDefault();send("window-close");}
+  if(e.ctrlKey&&key==="m"){e.preventDefault();send("window-minimize");}
 });
 $("pick-files").addEventListener("click",()=>send("pick-files"));
 $("pick-folder").addEventListener("click",()=>send("pick-folder"));
@@ -295,11 +362,16 @@ $("reveal").addEventListener("change",e=>send("reveal-setting",{value:e.target.c
 $("sendto").addEventListener("change",e=>send("sendto-setting",{value:e.target.checked}));
 
 if(host){
-  host.addEventListener("message",e=>{if(e.data&&e.data.type==="state")render(e.data);});
+  host.addEventListener("message",e=>{
+    if(!e.data)return;
+    if(e.data.type==="state")render(e.data);
+    else if(e.data.type==="window")windowState(e.data);
+  });
   send("ready");
 }else{
   // Opened outside mac-lan (a design preview): show sample content.
   const now=Date.now();
+  windowState({active:true,maximized:false,keepOnTop:true});
   render({connected:true,macName:"MacBook Pro",macListing:true,problem:null,notice:null,pcPath:"C:\\Users\\you\\Desktop\\mac-lan",revealOnSend:true,sendToMenu:true,now,
     jobs:[{id:1,name:"Final cut v3.mov",folder:false,toMac:true,running:true,failed:false,text:"Sending to your Mac",done:612e6,total:1.4e9},{id:2,name:"Invoices",folder:true,toMac:true,running:false,failed:false,text:"Waiting",done:0,total:0}],
     items:[{name:"report.pdf",macName:"report.pdf",folder:false,bytes:2.2e6,modified:now-40e3,pc:true,mac:true,recent:"to-mac"},{name:"Screenshots",macName:"Screenshots",folder:true,bytes:48e6,modified:now-9*60e3,pc:true,mac:true,recent:"from-mac"},{name:"notes.txt",macName:null,folder:false,bytes:4100,modified:now-3*3600e3,pc:true,mac:false},{name:"Song idea.m4a",macName:"Song idea.m4a",folder:false,bytes:3.1e6,modified:now-30*3600e3,pc:false,mac:true}]});

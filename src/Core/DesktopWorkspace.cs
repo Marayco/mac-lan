@@ -31,12 +31,14 @@ public sealed class DesktopWorkspace(IDesktopWindows windows)
 {
     readonly Dictionary<nint,DesktopWindow> saved=new();
     string? source;
-    public void Activate(string sourceId,IReadOnlyList<MonitorArea> monitors)
+    // A usable destination keeps the Mac tab selected even if an app is still opening
+    // and its window cannot be moved until the next workspace refresh.
+    public bool Activate(string sourceId,IReadOnlyList<MonitorArea> monitors)
     {
         if(source!=sourceId)Restore();
         var from=monitors.FirstOrDefault(m=>m.Id==sourceId);
         var target=monitors.Where(m=>m.Id!=sourceId).OrderByDescending(m=>m.Primary).FirstOrDefault();
-        if(from==null||target==null||from.Width<=0||from.Height<=0||target.Width<=0||target.Height<=0)return;
+        if(from==null||target==null||from.Width<=0||from.Height<=0||target.Width<=0||target.Height<=0)return false;
         source=sourceId;
         foreach(var entry in saved.ToArray())
             if(!windows.IsCurrent(entry.Value))saved.Remove(entry.Key);
@@ -49,6 +51,7 @@ public sealed class DesktopWorkspace(IDesktopWindows windows)
             {windows.Move(first with{Bounds=window.Bounds},target,MapBounds(window.Bounds,from,target));continue;}
             if(windows.Move(window,target,MapBounds(window.Bounds,from,target)))saved[window.Handle]=window;
         }
+        return true;
     }
     public static WindowBounds MapBounds(WindowBounds bounds,MonitorArea from,MonitorArea target)
     {

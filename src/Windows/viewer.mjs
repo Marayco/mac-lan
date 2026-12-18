@@ -231,5 +231,23 @@ canvas.addEventListener('lostpointercapture',e=>{if(activationPointer===e.pointe
 const WHEEL_SCALE=.6;let wheelCarry=0;
 canvas.addEventListener('wheel',e=>{if(armed&&activationPointer===null&&coords(e)){e.preventDefault();wheelCarry+=-(Number(e.deltaY)||0)*WHEEL_SCALE;const whole=Math.trunc(wheelCarry),delta=Math.max(-2400,Math.min(2400,whole));wheelCarry=whole===delta?wheelCarry-delta:0;if(delta){sendMove();input({type:'scroll',delta});}}},{passive:false});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
+// Dropping clips, songs, folders or .aep files straight onto the live Mac/After Effects view
+// sends them directly to the Mac and imports them into the active After Effects project.
+const dropOverlay=document.querySelector('#drop');
+let dragDepth=0;
+function hasFiles(e){const types=e.dataTransfer?.types;return !!types&&Array.from(types).includes('Files');}
+function setDropOverlay(on){dropOverlay?.classList?.toggle('on',on);}
+window.addEventListener('dragenter',e=>{if(!hasFiles(e))return;e.preventDefault();dragDepth++;setDropOverlay(true);if(e.dataTransfer)e.dataTransfer.dropEffect='copy';});
+window.addEventListener('dragover',e=>{if(!hasFiles(e))return;e.preventDefault();setDropOverlay(true);if(e.dataTransfer)e.dataTransfer.dropEffect='copy';});
+window.addEventListener('dragleave',e=>{if(dragDepth>0)dragDepth--;if(dragDepth===0)setDropOverlay(false);});
+window.addEventListener('drop',e=>{
+  dragDepth=0;setDropOverlay(false);
+  if(!hasFiles(e))return;
+  e.preventDefault();
+  const files=e.dataTransfer?.files;
+  if(files&&files.length>0&&typeof chrome.webview?.postMessageWithAdditionalObjects==='function'){
+    chrome.webview.postMessageWithAdditionalObjects({type:'drop'},files);
+  }
+});
 post({type:'loaded'});
-window.addEventListener('blur',()=>releaseControl('viewer-blur'));
+window.addEventListener('blur',()=>{releaseControl('viewer-blur');dragDepth=0;setDropOverlay(false);});

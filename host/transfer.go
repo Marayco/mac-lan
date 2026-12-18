@@ -220,7 +220,9 @@ func (t *transferReceiver) serveHTTP(w http.ResponseWriter, r *http.Request, pee
 		transferError(w, http.StatusBadRequest, "The Mac could not receive this file or folder. No existing files were replaced.")
 		return
 	}
-	if r.Header.Get("X-MacDow-Reveal") == "1" {
+	if r.Header.Get("X-MacDow-Action") == transferActionAfterEffects {
+		queueAfterEffectsHandoff(filepath.Join(t.root, finalName), kind == "folder")
+	} else if r.Header.Get("X-MacDow-Reveal") == "1" {
 		revealInFinder(filepath.Join(t.root, finalName))
 	}
 	w.Header().Set("Content-Type", "application/json")
